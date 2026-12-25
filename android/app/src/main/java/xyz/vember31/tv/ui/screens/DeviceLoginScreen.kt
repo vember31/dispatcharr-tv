@@ -1,5 +1,6 @@
 package xyz.vember31.tv.ui.screens
 
+import xyz.vember31.tv.ui.components.focusWhenReady
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -131,10 +132,10 @@ fun DeviceLoginScreen(
     LaunchedEffect(state) {
         if (state is LoginUiState.Failed) {
             delay(150)
-            runCatching { retryFocus.requestFocus() }
+            retryFocus.focusWhenReady()
         } else if (state is LoginUiState.Starting) {
             delay(150)
-            runCatching { cancelFocus.requestFocus() }
+            cancelFocus.focusWhenReady()
         }
     }
 

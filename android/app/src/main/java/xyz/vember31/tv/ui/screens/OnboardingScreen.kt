@@ -1,5 +1,6 @@
 package xyz.vember31.tv.ui.screens
 
+import xyz.vember31.tv.ui.components.focusWhenReady
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -65,7 +66,7 @@ fun OnboardingScreen(appVm: AppViewModel) {
 
     LaunchedEffect(Unit) {
         delay(120)
-        runCatching { signInFocus.requestFocus() }
+        signInFocus.focusWhenReady()
     }
 
     Box(

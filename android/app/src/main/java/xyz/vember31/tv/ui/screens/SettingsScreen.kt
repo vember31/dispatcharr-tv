@@ -1,5 +1,6 @@
 package xyz.vember31.tv.ui.screens
 
+import xyz.vember31.tv.ui.components.focusWhenReady
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -74,7 +75,7 @@ fun SettingsScreen(
 
     LaunchedEffect(focusSignal) {
         delay(130)
-        runCatching { firstFocus.requestFocus() }
+        firstFocus.focusWhenReady()
     }
 
     Box(modifier = Modifier.fillMaxSize()) {

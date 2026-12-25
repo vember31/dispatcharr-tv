@@ -197,6 +197,6 @@ fun TvInputDialog(
     }
     LaunchedEffect(Unit) {
         withFrameNanos { }
-        runCatching { firstKey.requestFocus() }
+        firstKey.focusWhenReady()
     }
 }

@@ -1,5 +1,6 @@
 package xyz.vember31.tv.ui.screens
 
+import xyz.vember31.tv.ui.components.focusWhenReady
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -135,7 +136,7 @@ fun SearchScreen(
     LaunchedEffect(focusSignal) {
         if (state.query.isBlank()) {
             delay(120)
-            runCatching { searchFocus.requestFocus() }
+            searchFocus.focusWhenReady()
         } else {
             vm.refresh()
             focusPending = true
@@ -149,14 +150,14 @@ fun SearchScreen(
             val res = state.results
             val hasResults = res != null && (res.channels.isNotEmpty() || res.programs.isNotEmpty() || res.recordings.isNotEmpty())
             delay(110)
-            runCatching { if (hasResults) resultsFocus.requestFocus() else searchFocus.requestFocus() }
+            (if (hasResults) resultsFocus else searchFocus).focusWhenReady()
             focusPending = false
         }
     }
     LaunchedEffect(state.error) {
         if (state.error != null) {
             delay(130)
-            runCatching { retryFocus.requestFocus() }
+            retryFocus.focusWhenReady()
         }
     }
     LaunchedEffect(toast) {
@@ -495,7 +496,7 @@ private fun SearchProgramDialog(
     BackHandler(onBack = { if (!busy) onDismiss() })
     LaunchedEffect(Unit) {
         delay(170)
-        runCatching { firstFocus.requestFocus() }
+        firstFocus.focusWhenReady()
     }
 
     Dialog(onDismissRequest = { if (!busy) onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {

@@ -1,5 +1,6 @@
 package xyz.vember31.tv.ui.screens
 
+import xyz.vember31.tv.ui.components.focusWhenReady
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -98,14 +99,14 @@ fun HomeScreen(
     LaunchedEffect(focusPending, state.loading, state.data) {
         if (focusPending && !state.loading && state.data != null) {
             delay(100)
-            runCatching { firstFocus.requestFocus() }
+            firstFocus.focusWhenReady()
             focusPending = false
         }
     }
     LaunchedEffect(state.error) {
         if (state.error != null && state.data == null) {
             delay(120)
-            runCatching { retryFocus.requestFocus() }
+            retryFocus.focusWhenReady()
         }
     }
 

@@ -44,7 +44,7 @@ fun TvConfirmDialog(
     BackHandler(onBack = onDismiss)
     LaunchedEffect(Unit) {
         delay(160)
-        runCatching { (confirmFocusRequester ?: cancelFocus).requestFocus() }
+        (confirmFocusRequester ?: cancelFocus).focusWhenReady()
     }
     Dialog(
         onDismissRequest = onDismiss,

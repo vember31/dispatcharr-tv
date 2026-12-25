@@ -1,5 +1,6 @@
 package xyz.vember31.tv.ui.screens
 
+import xyz.vember31.tv.ui.components.focusWhenReady
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -60,7 +61,7 @@ fun ProfilePickerScreen(appVm: AppViewModel) {
 
     LaunchedEffect(profiles.size) {
         delay(180)
-        focusRequesters.getOrNull(initialIndex)?.let { runCatching { it.requestFocus() } }
+        focusRequesters.getOrNull(initialIndex)?.focusWhenReady()
     }
 
     Box(

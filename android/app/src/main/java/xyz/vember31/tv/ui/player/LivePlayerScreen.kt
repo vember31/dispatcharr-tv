@@ -1,5 +1,6 @@
 package xyz.vember31.tv.ui.player
 
+import xyz.vember31.tv.ui.components.focusWhenReady
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -46,6 +47,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,6 +71,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import xyz.vember31.tv.AppViewModel
 import xyz.vember31.tv.TvApplication
 import xyz.vember31.tv.data.ChannelDto
@@ -118,7 +121,7 @@ fun LivePlayerScreen(
 
     LaunchedEffect(Unit) {
         delay(100)
-        runCatching { rootFocus.requestFocus() }
+        rootFocus.focusWhenReady()
     }
     LaunchedEffect(state.currentChannelId) {
         if (state.currentChannelId != null) {
@@ -127,11 +130,17 @@ fun LivePlayerScreen(
             zapToastVisible = false
         }
     }
+    LaunchedEffect(overlayVisible) {
+        if (overlayVisible) {
+            delay(90)
+            overlayFirstAction.focusWhenReady()
+        }
+    }
     LaunchedEffect(state.error) {
         if (state.error != null) {
             overlayVisible = false
             delay(180)
-            runCatching { errorRetryFocus.requestFocus() }
+            errorRetryFocus.focusWhenReady()
         }
     }
     LaunchedEffect(state.message) {
@@ -141,9 +150,10 @@ fun LivePlayerScreen(
         }
     }
 
+    val scope = rememberCoroutineScope()
     fun hideOverlay() {
         overlayVisible = false
-        runCatching { rootFocus.requestFocus() }
+        scope.launch { rootFocus.focusWhenReady() }
     }
 
     fun showOverlay() {

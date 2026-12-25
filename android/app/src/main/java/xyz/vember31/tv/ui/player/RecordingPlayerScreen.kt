@@ -1,5 +1,6 @@
 package xyz.vember31.tv.ui.player
 
+import xyz.vember31.tv.ui.components.focusWhenReady
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -113,13 +114,13 @@ fun RecordingPlayerScreen(
 
     LaunchedEffect(Unit) {
         delay(100)
-        runCatching { rootFocus.requestFocus() }
+        rootFocus.focusWhenReady()
     }
     LaunchedEffect(state.error) {
         if (state.error != null) {
             overlayVisible = false
             delay(180)
-            runCatching { retryFocus.requestFocus() }
+            retryFocus.focusWhenReady()
         }
     }
     LaunchedEffect(state.tuning, state.error, rec?.id) {
@@ -138,10 +139,10 @@ fun RecordingPlayerScreen(
     LaunchedEffect(overlayVisible) {
         if (overlayVisible) {
             delay(90)
-            runCatching { overlayFirst.requestFocus() }
+            overlayFirst.focusWhenReady()
         } else if (state.error == null) {
             delay(50)
-            runCatching { rootFocus.requestFocus() }
+            rootFocus.focusWhenReady()
         }
     }
 

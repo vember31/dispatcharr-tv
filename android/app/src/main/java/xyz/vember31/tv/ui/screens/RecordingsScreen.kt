@@ -1,5 +1,6 @@
 package xyz.vember31.tv.ui.screens
 
+import xyz.vember31.tv.ui.components.focusWhenReady
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
@@ -149,14 +150,14 @@ fun RecordingsScreen(
                 RecordingsTab.Series -> data.seriesRules.isNotEmpty()
             }
             val target = if (hasItems) firstFocus else tabRequesters[tab]
-            runCatching { target?.requestFocus() }
+            target?.focusWhenReady()
             focusPending = false
         }
     }
     LaunchedEffect(state.error) {
         if (state.error != null && data == null) {
             delay(120)
-            runCatching { retryFocus.requestFocus() }
+            retryFocus.focusWhenReady()
         }
     }
     LaunchedEffect(toast) {
@@ -590,7 +591,7 @@ private fun SeriesRuleDialog(
     BackHandler(onBack = onDismiss)
     LaunchedEffect(Unit) {
         delay(160)
-        runCatching { closeFocus.requestFocus() }
+        closeFocus.focusWhenReady()
     }
     androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
@@ -672,7 +673,7 @@ fun RecordingDetailOverlay(
     LaunchedEffect(recording?.id, recording?.status) {
         if (recording != null) {
             delay(180)
-            runCatching { firstFocus.requestFocus() }
+            firstFocus.focusWhenReady()
         }
     }
     LaunchedEffect(toast) {

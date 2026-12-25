@@ -1,5 +1,6 @@
 package xyz.vember31.tv.ui.screens
 
+import xyz.vember31.tv.ui.components.focusWhenReady
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -168,7 +169,7 @@ fun GuideScreen(
         val key = lastFocusedKey ?: initialFocusKey ?: return
         scope.launch {
             delay(90)
-            runCatching { focusRequesters[key]?.requestFocus() }
+            focusRequesters[key]?.focusWhenReady()
         }
     }
 
@@ -177,7 +178,7 @@ fun GuideScreen(
         val key = lastFocusedKey ?: initialFocusKey
         if (key != null) {
             delay(110)
-            runCatching { focusRequesters[key]?.requestFocus() }
+            focusRequesters[key]?.focusWhenReady()
         }
     }
 
@@ -206,7 +207,7 @@ fun GuideScreen(
             runCatching { scrollX.snapTo(target) }
             if (key != null) {
                 delay(160)
-                runCatching { focusRequesters[key]?.requestFocus() }
+                focusRequesters[key]?.focusWhenReady()
             }
         }
     }
@@ -226,7 +227,7 @@ fun GuideScreen(
     LaunchedEffect(state.error) {
         if (state.error != null && state.channels.isEmpty()) {
             delay(140)
-            runCatching { retryFocus.requestFocus() }
+            retryFocus.focusWhenReady()
         }
     }
 
@@ -743,7 +744,7 @@ private fun GuideProgramDialog(
 
     LaunchedEffect(Unit) {
         delay(180)
-        runCatching { firstFocus.requestFocus() }
+        firstFocus.focusWhenReady()
     }
 
     Dialog(
