@@ -141,6 +141,11 @@ fun LivePlayerScreen(
             overlayVisible = false
             delay(180)
             errorRetryFocus.focusWhenReady()
+        } else if (!overlayVisible) {
+            // Initial tune or recovery after a failed tune: make sure the
+            // full-screen player surface owns focus for D-pad shortcuts.
+            delay(80)
+            rootFocus.focusWhenReady()
         }
     }
     LaunchedEffect(state.message) {

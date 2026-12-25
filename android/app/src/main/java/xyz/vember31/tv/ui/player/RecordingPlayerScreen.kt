@@ -121,6 +121,9 @@ fun RecordingPlayerScreen(
             overlayVisible = false
             delay(180)
             retryFocus.focusWhenReady()
+        } else if (!overlayVisible) {
+            delay(80)
+            rootFocus.focusWhenReady()
         }
     }
     LaunchedEffect(state.tuning, state.error, rec?.id) {

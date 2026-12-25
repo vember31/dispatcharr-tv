@@ -168,6 +168,10 @@ class SessionManager(
         return lock.withLock {
             val current = profile(sub) ?: return@withLock null
             if (current.refreshToken.isBlank()) return@withLock null
+            // Another caller may have refreshed while we waited for the lock.
+            if (current.accessToken.isNotBlank() && System.currentTimeMillis() < current.accessExpiresAtMs - 60_000) {
+                return@withLock current.accessToken
+            }
             val serverUrl = settings.settings.value.serverUrl
             val cfg = authConfig(serverUrl)
             val discovery = discovery(cfg.issuer)
