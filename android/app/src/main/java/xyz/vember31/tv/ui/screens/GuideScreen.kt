@@ -1,0 +1,952 @@
+package xyz.vember31.tv.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.FiberManualRecord
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import xyz.vember31.tv.data.GuideChannelDto
+import xyz.vember31.tv.data.ProgramDto
+import xyz.vember31.tv.data.StoredProfile
+import xyz.vember31.tv.data.clockLabel
+import xyz.vember31.tv.data.clockRange
+import xyz.vember31.tv.data.dayLabel
+import xyz.vember31.tv.data.endMs
+import xyz.vember31.tv.data.episodeLabel
+import xyz.vember31.tv.data.isAiringAt
+import xyz.vember31.tv.data.isFutureAt
+import xyz.vember31.tv.data.nowMs
+import xyz.vember31.tv.data.progressAt
+import xyz.vember31.tv.data.shortTimeLabel
+import xyz.vember31.tv.data.startMs
+import xyz.vember31.tv.data.userMessage
+import xyz.vember31.tv.ui.components.EmptyState
+import xyz.vember31.tv.ui.components.ErrorState
+import xyz.vember31.tv.ui.components.FocusableCard
+import xyz.vember31.tv.ui.components.LogoArtwork
+import xyz.vember31.tv.ui.components.ShimmerBox
+import xyz.vember31.tv.ui.components.Tag
+import xyz.vember31.tv.ui.components.TvButton
+import xyz.vember31.tv.ui.components.TvButtonStyle
+import xyz.vember31.tv.ui.theme.TvColors
+import xyz.vember31.tv.ui.viewmodel.GuideUiState
+import xyz.vember31.tv.ui.viewmodel.GuideViewModel
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+private data class GuideSelection(val channel: GuideChannelDto, val program: ProgramDto)
+
+private fun programKey(channelId: Int, p: ProgramDto): String = "$channelId|${p.id}|${p.start}"
+
+private fun windowLabel(startMs: Long, endMs: Long): String {
+    if (startMs <= 0L) return ""
+    val startDay = startMs.dayLabel()
+    val endDay = endMs.dayLabel()
+    val startClock = startMs.clockLabel()
+    val endClock = endMs.clockLabel()
+    return if (startDay == endDay) "$startDay · $startClock – $endClock"
+    else "$startDay $startClock – $endDay $endClock"
+}
+
+@Composable
+fun GuideScreen(
+    vm: GuideViewModel,
+    profile: StoredProfile,
+    focusSignal: Int,
+    onOpenLive: (Int) -> Unit,
+) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    val density = LocalDensity.current
+    val minutePx = with(density) { 4.2.dp.toPx() }
+    val channelColWidth = 172.dp
+    val scope = rememberCoroutineScope()
+    val scrollX = remember { Animatable(0f) }
+    var laneWidthPx by remember { mutableIntStateOf(0) }
+    val focusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+    var initialFocusKey by remember { mutableStateOf<String?>(null) }
+    var lastFocusedKey by remember { mutableStateOf<String?>(null) }
+    var focusedWindowStart by remember { mutableLongStateOf(0L) }
+    var selected by remember { mutableStateOf<GuideSelection?>(null) }
+    var toast by remember { mutableStateOf<String?>(null) }
+    val retryFocus = remember { FocusRequester() }
+    val now by produceState(nowMs()) {
+        while (true) {
+            delay(15_000)
+            value = nowMs()
+        }
+    }
+    val totalWidthPx = if (state.endMs > state.startMs) (((state.endMs - state.startMs) / 60000f) * minutePx).roundToInt() else 0
+    val maxScroll = (totalWidthPx - laneWidthPx).coerceAtLeast(0).toFloat()
+
+    fun revealProgram(p: ProgramDto) {
+        if (laneWidthPx <= 0 || state.startMs <= 0L) return
+        val left = ((p.startMs() - state.startMs) / 60000f) * minutePx
+        val right = ((p.endMs() - state.startMs) / 60000f) * minutePx
+        val current = scrollX.value
+        val margin = 120f
+        var target = current
+        if (left < current + margin) target = left - margin
+        else if (right > current + laneWidthPx - margin) target = right - laneWidthPx + margin
+        target = target.coerceIn(0f, maxScroll)
+        if (abs(target - current) > 2f) {
+            scope.launch { scrollX.animateTo(target, tween(240, easing = FastOutSlowInEasing)) }
+        }
+    }
+
+    fun revealNow() {
+        val target = if (now in state.startMs..state.endMs && state.startMs > 0) {
+            (((now - state.startMs) / 60000f) * minutePx - 140f).coerceIn(0f, maxScroll)
+        } else 0f
+        scope.launch { scrollX.animateTo(target, tween(260, easing = FastOutSlowInEasing)) }
+    }
+
+    fun restoreFocus() {
+        val key = lastFocusedKey ?: initialFocusKey ?: return
+        scope.launch {
+            delay(90)
+            runCatching { focusRequesters[key]?.requestFocus() }
+        }
+    }
+
+    LaunchedEffect(focusSignal) {
+        vm.refresh()
+        val key = lastFocusedKey ?: initialFocusKey
+        if (key != null) {
+            delay(110)
+            runCatching { focusRequesters[key]?.requestFocus() }
+        }
+    }
+
+    // When a new window's programs arrive, pick a sensible initial program and position the timeline.
+    LaunchedEffect(state.startMs, state.loading, state.channels, state.programsByChannel) {
+        if (!state.loading && state.startMs > 0 && state.channels.isNotEmpty() && focusedWindowStart != state.startMs) {
+            focusedWindowStart = state.startMs
+            val nowAtLoad = nowMs()
+            var pick: Pair<GuideChannelDto, ProgramDto>? = null
+            for (ch in state.channels) {
+                val progs = state.programsByChannel[ch.id].orEmpty()
+                val airing = progs.firstOrNull { it.startMs() <= nowAtLoad && it.endMs() > nowAtLoad }
+                val upcoming = progs.firstOrNull { it.startMs() > nowAtLoad }
+                val candidate = airing ?: upcoming ?: progs.firstOrNull()
+                if (candidate != null) {
+                    pick = ch to candidate
+                    break
+                }
+            }
+            val key = pick?.let { programKey(it.first.id, it.second) }
+            initialFocusKey = key
+            lastFocusedKey = key
+            val target = if (nowAtLoad in state.startMs..state.endMs) {
+                (((nowAtLoad - state.startMs) / 60000f) * minutePx - 140f).coerceIn(0f, maxScroll)
+            } else 0f
+            runCatching { scrollX.snapTo(target) }
+            if (key != null) {
+                delay(160)
+                runCatching { focusRequesters[key]?.requestFocus() }
+            }
+        }
+    }
+
+    LaunchedEffect(laneWidthPx, state.startMs, state.endMs) {
+        val current = scrollX.value
+        if (current > maxScroll) runCatching { scrollX.snapTo(maxScroll) }
+    }
+
+    LaunchedEffect(toast) {
+        if (toast != null) {
+            delay(3200)
+            toast = null
+        }
+    }
+
+    LaunchedEffect(state.error) {
+        if (state.error != null && state.channels.isEmpty()) {
+            delay(140)
+            runCatching { retryFocus.requestFocus() }
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 32.dp, end = 32.dp, top = 16.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("TV Guide", style = MaterialTheme.typography.headlineLarge, color = TvColors.TextPrimary)
+                    Text(
+                        if (state.startMs > 0) windowLabel(state.startMs, state.endMs) else "Loading guide…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TvColors.TextSecondary,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TvButton("Earlier", { vm.shiftWindow(-3) }, style = TvButtonStyle.Secondary, icon = Icons.Rounded.ChevronLeft)
+                    TvButton("Now", { vm.goToNow(); revealNow() }, style = TvButtonStyle.Secondary)
+                    TvButton("Later", { vm.shiftWindow(3) }, style = TvButtonStyle.Secondary, icon = Icons.Rounded.ChevronRight)
+                    TvButton("Refresh", { vm.refresh() }, style = TvButtonStyle.Ghost, icon = Icons.Rounded.Refresh)
+                }
+            }
+
+            when {
+                state.loading && (state.channels.isEmpty() || state.programsByChannel.isEmpty()) -> GuideSkeleton()
+                state.error != null && state.channels.isEmpty() -> ErrorState(
+                    message = state.error ?: "Could not load the guide.",
+                    modifier = Modifier.fillMaxSize(),
+                    onRetry = { vm.refresh() },
+                    retryFocusRequester = retryFocus,
+                )
+                state.channels.isEmpty() -> EmptyState(
+                    title = "No channels in the guide",
+                    message = "Add channels to Dispatcharr, then refresh.",
+                    modifier = Modifier.fillMaxSize(),
+                    icon = Icons.Rounded.Star,
+                )
+                else -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 32.dp, end = 32.dp)
+                            .height(36.dp),
+                    ) {
+                        Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.width(channelColWidth))
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .clipToBounds()
+                                    .onSizeChanged { laneWidthPx = it.width },
+                            ) {
+                                TimelineHeader(
+                                    startMs = state.startMs,
+                                    endMs = state.endMs,
+                                    minutePx = minutePx,
+                                    scrollX = scrollX,
+                                    totalWidthPx = totalWidthPx,
+                                    now = now,
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 32.dp),
+                        contentPadding = PaddingValues(top = 2.dp, bottom = 24.dp),
+                    ) {
+                        items(state.channels, key = { it.id }) { channel ->
+                            val programs = state.programsByChannel[channel.id].orEmpty()
+                            GuideChannelRow(
+                                channel = channel,
+                                programs = programs,
+                                startMs = state.startMs,
+                                endMs = state.endMs,
+                                minutePx = minutePx,
+                                scrollX = scrollX,
+                                totalWidthPx = totalWidthPx,
+                                now = now,
+                                channelColWidth = channelColWidth,
+                                focusRequesters = focusRequesters,
+                                initialFocusKey = initialFocusKey,
+                                selectedKey = selected?.let { programKey(it.channel.id, it.program) },
+                                onFocused = { key, program ->
+                                    lastFocusedKey = key
+                                    revealProgram(program)
+                                },
+                                onClick = { program ->
+                                    lastFocusedKey = programKey(channel.id, program)
+                                    selected = GuideSelection(channel, program)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Toast
+        AnimatedVisibility(
+            visible = toast != null,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 40.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(TvColors.SurfaceHigh)
+                    .border(1.dp, TvColors.Primary.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                    .padding(horizontal = 24.dp, vertical = 13.dp),
+            ) {
+                Text(toast ?: "", style = MaterialTheme.typography.titleMedium, color = TvColors.TextPrimary)
+            }
+        }
+    }
+
+    val sel = selected
+    if (sel != null) {
+        GuideProgramDialog(
+            selection = sel,
+            now = now,
+            onDismiss = {
+                selected = null
+                restoreFocus()
+            },
+            onSuccess = { message ->
+                selected = null
+                toast = message
+                restoreFocus()
+            },
+            onWatch = {
+                selected = null
+                onOpenLive(sel.channel.id)
+            },
+            recordOne = { vm.recordOne(sel.channel.id, sel.program) },
+            recordSeries = { mode -> vm.recordSeries(sel.program, mode, sel.channel.epgSourceId) },
+            deleteRecording = { id -> vm.deleteRecording(id) },
+            deleteSeriesRule = { key -> vm.deleteSeriesRule(key) },
+        )
+    }
+}
+
+@Composable
+private fun GuideChannelRow(
+    channel: GuideChannelDto,
+    programs: List<ProgramDto>,
+    startMs: Long,
+    endMs: Long,
+    minutePx: Float,
+    scrollX: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    totalWidthPx: Int,
+    now: Long,
+    channelColWidth: androidx.compose.ui.unit.Dp,
+    focusRequesters: MutableMap<String, FocusRequester>,
+    initialFocusKey: String?,
+    selectedKey: String?,
+    onFocused: (String, ProgramDto) -> Unit,
+    onClick: (ProgramDto) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().height(74.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = Modifier.width(channelColWidth).padding(end = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            LogoArtwork(
+                url = channel.logoUrl,
+                name = channel.name,
+                modifier = Modifier.size(44.dp),
+                shape = RoundedCornerShape(10.dp),
+                padding = 4.dp,
+            )
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Text(
+                    channel.number.ifBlank { "—" },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TvColors.PrimaryBright,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    channel.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = TvColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .clipToBounds(),
+        ) {
+            // "Now" marker
+            if (startMs > 0 && now >= startMs && now <= endMs) {
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset((((now - startMs) / 60000f) * minutePx - scrollX.value).roundToInt(), 0) }
+                        .width(2.dp)
+                        .fillMaxHeight()
+                        .background(TvColors.Primary.copy(alpha = 0.5f)),
+                )
+            }
+            if (programs.isNotEmpty() && startMs > 0) {
+                ProgramLane(
+                    channel = channel,
+                    programs = programs,
+                    startMs = startMs,
+                    endMs = endMs,
+                    minutePx = minutePx,
+                    scrollX = scrollX,
+                    totalWidthPx = totalWidthPx,
+                    now = now,
+                    focusRequesters = focusRequesters,
+                    initialFocusKey = initialFocusKey,
+                    selectedKey = selectedKey,
+                    onFocused = onFocused,
+                    onClick = onClick,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProgramLane(
+    channel: GuideChannelDto,
+    programs: List<ProgramDto>,
+    startMs: Long,
+    endMs: Long,
+    minutePx: Float,
+    scrollX: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    totalWidthPx: Int,
+    now: Long,
+    focusRequesters: MutableMap<String, FocusRequester>,
+    initialFocusKey: String?,
+    selectedKey: String?,
+    onFocused: (String, ProgramDto) -> Unit,
+    onClick: (ProgramDto) -> Unit,
+) {
+    val density = LocalDensity.current
+    val gapPx = with(density) { 5.dp.roundToPx() }
+    val cardHeight = with(density) { 62.dp.roundToPx() }
+    val topPad = with(density) { 6.dp.roundToPx() }
+    val minWidth = with(density) { 40.dp.roundToPx() }
+    Layout(
+        content = {
+            programs.forEach { p ->
+                val key = programKey(channel.id, p)
+                val requester = focusRequesters.getOrPut(key) { FocusRequester() }
+                GuideProgramCard(
+                    program = p,
+                    now = now,
+                    channelId = channel.id,
+                    focusRequester = requester,
+                    requestInitialFocus = key == initialFocusKey,
+                    onFocused = { onFocused(key, p) },
+                    onClick = { onClick(p) },
+                )
+            }
+        },
+        modifier = Modifier.offset { IntOffset(-scrollX.value.roundToInt(), 0) },
+    ) { measurables, _ ->
+        val xs = IntArray(programs.size)
+        val ws = IntArray(programs.size)
+        programs.forEachIndexed { i, p ->
+            val rawStart = ((p.startMs() - startMs) / 60000f) * minutePx
+            val rawEnd = ((p.endMs() - startMs) / 60000f) * minutePx
+            val left = maxOf(0f, rawStart)
+            val right = minOf(totalWidthPx.toFloat(), rawEnd)
+            xs[i] = left.roundToInt()
+            ws[i] = (right - left).roundToInt().coerceAtLeast(minWidth)
+        }
+        val placeables = measurables.mapIndexed { i, m ->
+            m.measure(Constraints.fixed(ws[i] - gapPx.coerceAtMost((ws[i] - minWidth).coerceAtLeast(0)), cardHeight))
+        }
+        layout(totalWidthPx, cardHeight + topPad * 2) {
+            placeables.forEachIndexed { i, placeable ->
+                placeable.place(xs[i], topPad)
+            }
+        }
+    }
+}
+
+@Composable
+private fun GuideProgramCard(
+    program: ProgramDto,
+    now: Long,
+    channelId: Int,
+    focusRequester: FocusRequester,
+    requestInitialFocus: Boolean,
+    onFocused: () -> Unit,
+    onClick: () -> Unit,
+) {
+    val airing = program.isAiringAt(now)
+    val ended = program.endMs() <= now
+    val recording = program.recording
+    val rule = program.seriesRule
+    val bg = when {
+        recording?.status == "recording" -> Color(0xFF3A1A24)
+        airing -> Color(0xFF172B4C)
+        ended -> TvColors.Surface.copy(alpha = 0.65f)
+        else -> TvColors.SurfaceElevated
+    }
+    FocusableCard(
+        onClick = onClick,
+        shape = RoundedCornerShape(11.dp),
+        focusedScale = 1.035f,
+        focusRingColor = TvColors.PrimaryBright,
+        background = bg,
+        borderColor = if (recording != null) TvColors.Live.copy(alpha = 0.5f) else TvColors.OutlineSoft,
+        focusRequester = focusRequester,
+        onFocused = onFocused,
+        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 6.dp),
+    ) { _ ->
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (airing) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(program.progressAt(now))
+                        .background(TvColors.Primary.copy(alpha = 0.22f)),
+                )
+            }
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(verticalAlignment = Alignment.Top) {
+                    Text(
+                        text = program.title.ifBlank { "Untitled" },
+                        style = MaterialTheme.typography.titleSmall,
+                        color = if (ended) TvColors.TextSecondary else TvColors.TextPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (recording != null) {
+                        Icon(
+                            Icons.Rounded.FiberManualRecord,
+                            contentDescription = "Recording",
+                            tint = if (recording.status == "recording") TvColors.Live else TvColors.Secondary,
+                            modifier = Modifier.size(11.dp),
+                        )
+                    }
+                    if (rule != null) {
+                        Spacer(Modifier.width(4.dp))
+                        Icon(
+                            Icons.Rounded.Star,
+                            contentDescription = "Series rule",
+                            tint = TvColors.PrimaryBright,
+                            modifier = Modifier.size(11.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        program.startMs().shortTimeLabel(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (ended) TvColors.TextMuted else TvColors.TextSecondary,
+                        maxLines = 1,
+                    )
+                    program.episodeLabel()?.let { ep ->
+                        Spacer(Modifier.width(6.dp))
+                        Text(ep, style = MaterialTheme.typography.labelSmall, color = TvColors.TextMuted, maxLines = 1)
+                    }
+                    if (program.isNew) {
+                        Spacer(Modifier.width(6.dp))
+                        Text("NEW", style = MaterialTheme.typography.labelSmall, color = TvColors.Success, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TimelineHeader(
+    startMs: Long,
+    endMs: Long,
+    minutePx: Float,
+    scrollX: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    totalWidthPx: Int,
+    now: Long,
+) {
+    if (startMs <= 0 || endMs <= startMs) return
+    val zone = ZoneId.systemDefault()
+    val ticks = remember(startMs, endMs) {
+        val list = mutableListOf<Pair<Long, String>>()
+        val startZ = startMs.instantAt(zone)
+        val firstHour = startZ.plusHours(1).withMinute(0).withSecond(0).withNano(0)
+        var cursor = firstHour.toInstant().toEpochMilli()
+        if (cursor - 60 * 60 * 1000L >= startMs) cursor -= 60 * 60 * 1000L
+        while (cursor < endMs) {
+            val z = cursor.instantAt(zone)
+            val label = z.format(DateTimeFormatter.ofPattern("h a", Locale.US))
+            list.add(cursor to label)
+            cursor += 60 * 60 * 1000L
+        }
+        list
+    }
+    Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
+        Layout(
+            content = {
+                ticks.forEach { (tick, label) ->
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TvColors.TextSecondary,
+                        maxLines = 1,
+                    )
+                }
+            },
+            modifier = Modifier.offset { IntOffset(-scrollX.value.roundToInt(), 0) },
+        ) { measurables, _ ->
+            val xs = ticks.map { ((it.first - startMs) / 60000f * minutePx).roundToInt() + 8 }
+            val placeables = measurables.map { it.measure(Constraints()) }
+            layout(totalWidthPx, placeables.maxOfOrNull { it.height } ?: 0) {
+                placeables.forEachIndexed { i, p -> p.place(xs.getOrElse(i) { 0 }, 0) }
+            }
+        }
+        if (now >= startMs && now <= endMs) {
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset((((now - startMs) / 60000f) * minutePx - scrollX.value).roundToInt(), 0) }
+                    .width(2.dp)
+                    .fillMaxHeight()
+                    .background(TvColors.Primary),
+            )
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset((((now - startMs) / 60000f) * minutePx - scrollX.value).roundToInt() - 4, 0) }
+                    .size(10.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(TvColors.Primary),
+            )
+        }
+    }
+}
+
+private fun Long.instantAt(zone: ZoneId) = java.time.Instant.ofEpochMilli(this).atZone(zone)
+
+@Composable
+private fun GuideSkeleton() {
+    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ShimmerBox(Modifier.width(180.dp).height(20.dp))
+            Spacer(Modifier.weight(1f))
+            ShimmerBox(Modifier.width(900.dp).height(20.dp))
+        }
+        Spacer(Modifier.height(16.dp))
+        repeat(7) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ShimmerBox(Modifier.size(44.dp), shape = RoundedCornerShape(10.dp))
+                Spacer(Modifier.width(10.dp))
+                ShimmerBox(Modifier.width(120.dp).height(18.dp))
+                Spacer(Modifier.width(18.dp))
+                Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ShimmerBox(Modifier.weight(1.3f).height(56.dp), shape = RoundedCornerShape(11.dp))
+                    ShimmerBox(Modifier.weight(0.8f).height(56.dp), shape = RoundedCornerShape(11.dp))
+                    ShimmerBox(Modifier.weight(1.1f).height(56.dp), shape = RoundedCornerShape(11.dp))
+                    ShimmerBox(Modifier.weight(0.9f).height(56.dp), shape = RoundedCornerShape(11.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GuideProgramDialog(
+    selection: GuideSelection,
+    now: Long,
+    onDismiss: () -> Unit,
+    onSuccess: (String) -> Unit,
+    onWatch: () -> Unit,
+    recordOne: suspend () -> Result<Unit>,
+    recordSeries: suspend (String) -> Result<Unit>,
+    deleteRecording: suspend (Int) -> Result<Unit>,
+    deleteSeriesRule: suspend (String) -> Result<Unit>,
+) {
+    val channel = selection.channel
+    val program = selection.program
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val firstFocus = remember { FocusRequester() }
+    val scroll = rememberScrollState()
+    val airing = program.isAiringAt(now)
+    val future = program.isFutureAt(now)
+    val canRecordOne = future && program.recording == null
+    val recording = program.recording
+    val rule = program.seriesRule
+
+    fun perform(successMessage: String, action: suspend () -> Result<Unit>) {
+        if (busy) return
+        busy = true
+        error = null
+        scope.launch {
+            val result = action()
+            busy = false
+            result.onSuccess { onSuccess(successMessage) }.onFailure { error = it.userMessage() }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        delay(180)
+        runCatching { firstFocus.requestFocus() }
+    }
+
+    Dialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(TvColors.Overlay)
+                .padding(horizontal = 96.dp, vertical = 20.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 500.dp)
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(TvColors.Surface)
+                    .border(1.dp, TvColors.Outline, RoundedCornerShape(26.dp))
+                    .verticalScroll(scroll)
+                    .padding(horizontal = 26.dp, vertical = 20.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    LogoArtwork(
+                        url = channel.logoUrl,
+                        name = channel.name,
+                        modifier = Modifier.size(42.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        padding = 4.dp,
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "CH ${channel.number.ifBlank { "—" }} · ${channel.name}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = TvColors.PrimaryBright,
+                        )
+                        Text(
+                            clockRange(program.startMs(), program.endMs()) + " · " + ((program.endMs() - program.startMs()) / 60000L).let { m ->
+                                if (m >= 60) "${m / 60}h ${m % 60}m" else "${m}m"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TvColors.TextSecondary,
+                        )
+                    }
+                    if (airing) Tag("ON NOW", color = TvColors.Live)
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(program.title.ifBlank { "Untitled" }, style = MaterialTheme.typography.headlineMedium, color = TvColors.TextPrimary)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    program.episodeLabel()?.let { Tag(it, color = TvColors.Primary) }
+                    if (program.isNew) Tag("NEW", color = TvColors.Success)
+                    if (program.isLive) Tag("LIVE", color = TvColors.Live)
+                    if (program.isPremiere) Tag("PREMIERE", color = TvColors.Secondary)
+                    if (program.isFinale) Tag("FINALE", color = TvColors.Secondary)
+                    recording?.let {
+                        Tag(
+                            when (it.status) {
+                                "recording" -> "Recording now"
+                                "scheduled" -> "Scheduled to record"
+                                else -> "Recorded"
+                            },
+                            color = if (it.status == "recording") TvColors.Live else TvColors.Secondary,
+                        )
+                    }
+                    rule?.let {
+                        Tag(
+                            if (it.mode == "new") "Series rule · new episodes" else "Series rule · all episodes",
+                            color = TvColors.PrimaryBright,
+                        )
+                    }
+                }
+                program.subtitle?.takeIf { it.isNotBlank() }?.let {
+                    Spacer(Modifier.height(8.dp))
+                    Text(it, style = MaterialTheme.typography.titleMedium, color = TvColors.TextPrimary)
+                }
+                program.description?.takeIf { it.isNotBlank() }?.let {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TvColors.TextSecondary,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    var assignedFirst = false
+                    fun nextFocus(): FocusRequester? {
+                        if (!assignedFirst) {
+                            assignedFirst = true
+                            return firstFocus
+                        }
+                        return null
+                    }
+                    if (airing) {
+                        TvButton(
+                            text = "Watch ${channel.name} live",
+                            onClick = onWatch,
+                            enabled = !busy,
+                            focusRequester = nextFocus(),
+                        )
+                    }
+                    if (canRecordOne) {
+                        TvButton(
+                            text = if (airing) "Record this episode" else "Record this episode",
+                            onClick = { perform("Recording scheduled") { recordOne() } },
+                            icon = Icons.Rounded.FiberManualRecord,
+                            enabled = !busy,
+                            style = if (airing) TvButtonStyle.Secondary else TvButtonStyle.Primary,
+                            focusRequester = nextFocus(),
+                        )
+                    }
+                    if (rule == null && future && program.title.isNotBlank()) {
+                        TvButton(
+                            text = "Record new episodes",
+                            onClick = { perform("Series rule saved") { recordSeries("new") } },
+                            icon = Icons.Rounded.Star,
+                            enabled = !busy,
+                            style = TvButtonStyle.Secondary,
+                            focusRequester = nextFocus(),
+                        )
+                        TvButton(
+                            text = "Record all episodes",
+                            onClick = { perform("Series rule saved") { recordSeries("all") } },
+                            icon = Icons.Rounded.Star,
+                            enabled = !busy,
+                            style = TvButtonStyle.Secondary,
+                            focusRequester = nextFocus(),
+                        )
+                    }
+                    if (rule != null && rule.canManage) {
+                        if (rule.mode != "new") {
+                            TvButton(
+                                text = "Change series rule to new episodes",
+                                onClick = { perform("Series rule updated") { recordSeries("new") } },
+                                enabled = !busy,
+                                style = TvButtonStyle.Secondary,
+                                focusRequester = nextFocus(),
+                            )
+                        }
+                        if (rule.mode != "all") {
+                            TvButton(
+                                text = "Change series rule to all episodes",
+                                onClick = { perform("Series rule updated") { recordSeries("all") } },
+                                enabled = !busy,
+                                style = TvButtonStyle.Secondary,
+                                focusRequester = nextFocus(),
+                            )
+                        }
+                        TvButton(
+                            text = "Remove series rule",
+                            onClick = { perform("Series rule removed") { deleteSeriesRule(rule.key) } },
+                            enabled = !busy,
+                            style = TvButtonStyle.Danger,
+                            focusRequester = nextFocus(),
+                        )
+                    }
+                    if (recording != null && recording.canManage) {
+                        TvButton(
+                            text = if (recording.status == "recording") "Stop recording" else "Remove recording",
+                            onClick = { perform("Recording removed") { deleteRecording(recording.id) } },
+                            enabled = !busy,
+                            style = TvButtonStyle.Danger,
+                            focusRequester = nextFocus(),
+                        )
+                    }
+                    if (recording != null && !recording.canManage) {
+                        Text(
+                            "This recording was scheduled by another viewer. Only its owner or an admin can change it.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TvColors.TextMuted,
+                        )
+                    }
+                    if (rule != null && !rule.canManage) {
+                        Text(
+                            "This series rule belongs to another viewer. Only its owner or an admin can change it.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TvColors.TextMuted,
+                        )
+                    }
+                    if (error != null) {
+                        Text(error!!, style = MaterialTheme.typography.bodyMedium, color = TvColors.Live)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TvButton(
+                            text = "Close",
+                            onClick = onDismiss,
+                            enabled = !busy,
+                            style = TvButtonStyle.Ghost,
+                            focusRequester = nextFocus(),
+                        )
+                        if (busy) {
+                            Spacer(Modifier.width(14.dp))
+                            CircularProgressIndicator(color = TvColors.Primary, strokeWidth = 2.5.dp, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
