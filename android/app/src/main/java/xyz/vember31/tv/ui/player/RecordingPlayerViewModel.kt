@@ -86,6 +86,12 @@ class RecordingPlayerViewModel(
                     when (playbackState) {
                         Player.STATE_BUFFERING -> _state.update { it.copy(buffering = true) }
                         Player.STATE_READY -> {
+                            if (seekToBeginningOnReady) {
+                                // Live HLS event playlists otherwise start near the live edge;
+                                // in-progress recordings should open at the beginning.
+                                seekToBeginningOnReady = false
+                                exo.seekTo(0)
+                            }
                             val d = exo.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: _state.value.durationMs
                             _state.update {
                                 it.copy(
@@ -131,6 +137,7 @@ class RecordingPlayerViewModel(
     private var loadJob: Job? = null
     private var lastSavedPosition = -10_000L
     private var startPositionMs = 0L
+    private var seekToBeginningOnReady = false
 
     init {
         _state.update { it.copy(autoSkip = settings.settings.value.autoSkipCommercials) }
@@ -160,6 +167,7 @@ class RecordingPlayerViewModel(
             }
             markers = rec.comskip?.markers.orEmpty().sortedBy { it.startMs }
             val inProgress = rec.isInProgress
+            seekToBeginningOnReady = inProgress
             startPositionMs = when {
                 inProgress -> 0L
                 restart -> 0L
@@ -191,6 +199,11 @@ class RecordingPlayerViewModel(
 
     fun retry() {
         startPlayback()
+    }
+
+    private fun applyPendingStartSeek() {
+        // Kept for clarity: initial seek is handled in the STATE_READY listener
+        // for live event playlists and before prepare for stored files.
     }
 
     private fun startMonitor() {
