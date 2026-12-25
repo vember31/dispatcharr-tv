@@ -7,6 +7,8 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,6 +55,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -82,6 +85,8 @@ import xyz.vember31.tv.data.progressAt
 import xyz.vember31.tv.data.shortTimeLabel
 import xyz.vember31.tv.data.startMs
 import xyz.vember31.tv.data.userMessage
+import xyz.vember31.tv.ui.LocalDeviceUi
+import xyz.vember31.tv.ui.adaptiveSafeArea
 import xyz.vember31.tv.ui.components.EmptyState
 import xyz.vember31.tv.ui.components.ErrorState
 import xyz.vember31.tv.ui.components.FocusableCard
@@ -120,10 +125,15 @@ fun GuideScreen(
     focusSignal: Int,
     onOpenLive: (Int) -> Unit,
 ) {
+    val ui = LocalDeviceUi.current
     val state by vm.state.collectAsStateWithLifecycle()
     val density = LocalDensity.current
-    val minutePx = with(density) { 4.2.dp.toPx() }
-    val channelColWidth = 172.dp
+    val minutePx = with(density) { (if (ui.isCompact) 3.2.dp else 4.2.dp).toPx() }
+    val channelColWidth = when {
+        ui.isTv -> 172.dp
+        ui.isCompact -> 108.dp
+        else -> 132.dp
+    }
     val scope = rememberCoroutineScope()
     val scrollX = remember { Animatable(0f) }
     var laneWidthPx by remember { mutableIntStateOf(0) }
@@ -233,25 +243,55 @@ fun GuideScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 32.dp, end = 32.dp, top = 16.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("TV Guide", style = MaterialTheme.typography.headlineLarge, color = TvColors.TextPrimary)
+            if (ui.isTv) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 32.dp, end = 32.dp, top = 16.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("TV Guide", style = MaterialTheme.typography.headlineLarge, color = TvColors.TextPrimary)
+                        Text(
+                            if (state.startMs > 0) windowLabel(state.startMs, state.endMs) else "Loading guide…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TvColors.TextSecondary,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TvButton("Earlier", { vm.shiftWindow(-3) }, style = TvButtonStyle.Secondary, icon = Icons.Rounded.ChevronLeft)
+                        TvButton("Now", { vm.goToNow(); revealNow() }, style = TvButtonStyle.Secondary)
+                        TvButton("Later", { vm.shiftWindow(3) }, style = TvButtonStyle.Secondary, icon = Icons.Rounded.ChevronRight)
+                        TvButton("Refresh", { vm.refresh() }, style = TvButtonStyle.Ghost, icon = Icons.Rounded.Refresh)
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = ui.horizontalPadding, end = ui.horizontalPadding, top = ui.topPadding, bottom = 6.dp),
+                ) {
+                    Text(
+                        "TV Guide",
+                        style = if (ui.isCompact) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineLarge,
+                        color = TvColors.TextPrimary,
+                    )
                     Text(
                         if (state.startMs > 0) windowLabel(state.startMs, state.endMs) else "Loading guide…",
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodySmall,
                         color = TvColors.TextSecondary,
                     )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TvButton("Earlier", { vm.shiftWindow(-3) }, style = TvButtonStyle.Secondary, icon = Icons.Rounded.ChevronLeft)
-                    TvButton("Now", { vm.goToNow(); revealNow() }, style = TvButtonStyle.Secondary)
-                    TvButton("Later", { vm.shiftWindow(3) }, style = TvButtonStyle.Secondary, icon = Icons.Rounded.ChevronRight)
-                    TvButton("Refresh", { vm.refresh() }, style = TvButtonStyle.Ghost, icon = Icons.Rounded.Refresh)
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TvButton("Earlier", { vm.shiftWindow(-3) }, style = TvButtonStyle.Secondary, icon = Icons.Rounded.ChevronLeft)
+                        TvButton("Now", { vm.goToNow(); revealNow() }, style = TvButtonStyle.Secondary)
+                        TvButton("Later", { vm.shiftWindow(3) }, style = TvButtonStyle.Secondary, icon = Icons.Rounded.ChevronRight)
+                        TvButton("Refresh", { vm.refresh() }, style = TvButtonStyle.Ghost, icon = Icons.Rounded.Refresh)
+                    }
                 }
             }
 
@@ -272,59 +312,83 @@ fun GuideScreen(
                 else -> {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 32.dp, end = 32.dp)
-                            .height(36.dp),
+                            .fillMaxSize()
+                            .then(
+                                if (ui.isTouch) {
+                                    Modifier.pointerInput(maxScroll) {
+                                        var dragTarget = 0f
+                                        detectHorizontalDragGestures(
+                                            onDragStart = { dragTarget = scrollX.value },
+                                            onHorizontalDrag = { change, dragAmount ->
+                                                change.consume()
+                                                dragTarget = (dragTarget - dragAmount).coerceIn(0f, maxScroll)
+                                                scope.launch { scrollX.snapTo(dragTarget) }
+                                            },
+                                        )
+                                    }
+                                } else {
+                                    Modifier
+                                },
+                            ),
                     ) {
-                        Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.width(channelColWidth))
+                        Column(modifier = Modifier.fillMaxSize()) {
                             Box(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .clipToBounds()
-                                    .onSizeChanged { laneWidthPx = it.width },
+                                    .fillMaxWidth()
+                                    .padding(start = ui.horizontalPadding, end = ui.horizontalPadding)
+                                    .height(36.dp),
                             ) {
-                                TimelineHeader(
-                                    startMs = state.startMs,
-                                    endMs = state.endMs,
-                                    minutePx = minutePx,
-                                    scrollX = scrollX,
-                                    totalWidthPx = totalWidthPx,
-                                    now = now,
-                                )
+                                Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.width(channelColWidth))
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .clipToBounds()
+                                            .onSizeChanged { laneWidthPx = it.width },
+                                    ) {
+                                        TimelineHeader(
+                                            startMs = state.startMs,
+                                            endMs = state.endMs,
+                                            minutePx = minutePx,
+                                            scrollX = scrollX,
+                                            totalWidthPx = totalWidthPx,
+                                            now = now,
+                                        )
+                                    }
+                                }
                             }
-                        }
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize().padding(horizontal = 32.dp),
-                        contentPadding = PaddingValues(top = 2.dp, bottom = 24.dp),
-                    ) {
-                        items(state.channels, key = { it.id }) { channel ->
-                            val programs = state.programsByChannel[channel.id].orEmpty()
-                            GuideChannelRow(
-                                channel = channel,
-                                programs = programs,
-                                startMs = state.startMs,
-                                endMs = state.endMs,
-                                minutePx = minutePx,
-                                scrollX = scrollX,
-                                totalWidthPx = totalWidthPx,
-                                now = now,
-                                channelColWidth = channelColWidth,
-                                focusRequesters = focusRequesters,
-                                initialFocusKey = initialFocusKey,
-                                selectedKey = selected?.let { programKey(it.channel.id, it.program) },
-                                onFocused = { key, program ->
-                                    lastFocusedKey = key
-                                    revealProgram(program)
-                                },
-                                onClick = { program ->
-                                    lastFocusedKey = programKey(channel.id, program)
-                                    selected = GuideSelection(channel, program)
-                                },
-                            )
+                            Spacer(Modifier.height(4.dp))
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize().padding(horizontal = ui.horizontalPadding),
+                                contentPadding = PaddingValues(top = 2.dp, bottom = if (ui.isCompact) 18.dp else 24.dp),
+                            ) {
+                                items(state.channels, key = { it.id }) { channel ->
+                                    val programs = state.programsByChannel[channel.id].orEmpty()
+                                    GuideChannelRow(
+                                        channel = channel,
+                                        programs = programs,
+                                        startMs = state.startMs,
+                                        endMs = state.endMs,
+                                        minutePx = minutePx,
+                                        scrollX = scrollX,
+                                        totalWidthPx = totalWidthPx,
+                                        now = now,
+                                        channelColWidth = channelColWidth,
+                                        focusRequesters = focusRequesters,
+                                        initialFocusKey = initialFocusKey,
+                                        selectedKey = selected?.let { programKey(it.channel.id, it.program) },
+                                        onFocused = { key, program ->
+                                            lastFocusedKey = key
+                                            revealProgram(program)
+                                        },
+                                        onClick = { program ->
+                                            lastFocusedKey = programKey(channel.id, program)
+                                            selected = GuideSelection(channel, program)
+                                        },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -391,34 +455,35 @@ private fun GuideChannelRow(
     onFocused: (String, ProgramDto) -> Unit,
     onClick: (ProgramDto) -> Unit,
 ) {
+    val ui = LocalDeviceUi.current
     Row(
         modifier = Modifier.fillMaxWidth().height(74.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
-            modifier = Modifier.width(channelColWidth).padding(end = 12.dp),
+            modifier = Modifier.width(channelColWidth).padding(end = if (ui.isCompact) 6.dp else 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             LogoArtwork(
                 url = channel.logoUrl,
                 name = channel.name,
-                modifier = Modifier.size(44.dp),
-                shape = RoundedCornerShape(10.dp),
-                padding = 4.dp,
+                modifier = Modifier.size(if (ui.isCompact) 30.dp else 44.dp),
+                shape = RoundedCornerShape(if (ui.isCompact) 8.dp else 10.dp),
+                padding = if (ui.isCompact) 3.dp else 4.dp,
             )
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(if (ui.isCompact) 6.dp else 10.dp))
             Column {
                 Text(
                     channel.number.ifBlank { "—" },
-                    style = MaterialTheme.typography.labelMedium,
+                    style = if (ui.isCompact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
                     color = TvColors.PrimaryBright,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
                     channel.name,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = if (ui.isCompact) MaterialTheme.typography.labelSmall.copy(fontSize = androidx.compose.ui.unit.TextUnit(13f, androidx.compose.ui.unit.TextUnitType.Sp), lineHeight = androidx.compose.ui.unit.TextUnit(16f, androidx.compose.ui.unit.TextUnitType.Sp)) else MaterialTheme.typography.titleSmall,
                     color = TvColors.TextPrimary,
-                    maxLines = 1,
+                    maxLines = if (ui.isCompact) 2 else 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -747,6 +812,8 @@ private fun GuideProgramDialog(
         firstFocus.focusWhenReady()
     }
 
+    val ui = LocalDeviceUi.current
+    val btnModifier = if (ui.isNarrow) Modifier.fillMaxWidth() else Modifier
     Dialog(
         onDismissRequest = { if (!busy) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -755,18 +822,29 @@ private fun GuideProgramDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .background(TvColors.Overlay)
-                .padding(horizontal = 96.dp, vertical = 20.dp),
+                .adaptiveSafeArea()
+                .padding(
+                    horizontal = when {
+                        ui.isTv -> 96.dp
+                        ui.isNarrow -> 12.dp
+                        else -> 32.dp
+                    },
+                    vertical = if (ui.isTv) 20.dp else 12.dp,
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 500.dp)
-                    .clip(RoundedCornerShape(26.dp))
+                    .clip(RoundedCornerShape(if (ui.isCompact) 22.dp else 26.dp))
                     .background(TvColors.Surface)
-                    .border(1.dp, TvColors.Outline, RoundedCornerShape(26.dp))
+                    .border(1.dp, TvColors.Outline, RoundedCornerShape(if (ui.isCompact) 22.dp else 26.dp))
                     .verticalScroll(scroll)
-                    .padding(horizontal = 26.dp, vertical = 20.dp),
+                    .padding(
+                        horizontal = if (ui.isCompact) 18.dp else 26.dp,
+                        vertical = if (ui.isCompact) 16.dp else 20.dp,
+                    ),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     LogoArtwork(
@@ -794,9 +872,17 @@ private fun GuideProgramDialog(
                     if (airing) Tag("ON NOW", color = TvColors.Live)
                 }
                 Spacer(Modifier.height(8.dp))
-                Text(program.title.ifBlank { "Untitled" }, style = MaterialTheme.typography.headlineMedium, color = TvColors.TextPrimary)
+                Text(
+                    program.title.ifBlank { "Untitled" },
+                    style = if (ui.isCompact) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium,
+                    color = TvColors.TextPrimary,
+                )
                 Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     program.episodeLabel()?.let { Tag(it, color = TvColors.Primary) }
                     if (program.isNew) Tag("NEW", color = TvColors.Success)
                     if (program.isLive) Tag("LIVE", color = TvColors.Live)
@@ -850,6 +936,7 @@ private fun GuideProgramDialog(
                             onClick = onWatch,
                             enabled = !busy,
                             focusRequester = nextFocus(),
+                            modifier = btnModifier,
                         )
                     }
                     if (canRecordOne) {
@@ -860,6 +947,7 @@ private fun GuideProgramDialog(
                             enabled = !busy,
                             style = if (airing) TvButtonStyle.Secondary else TvButtonStyle.Primary,
                             focusRequester = nextFocus(),
+                            modifier = btnModifier,
                         )
                     }
                     if (rule == null && future && program.title.isNotBlank()) {
@@ -870,6 +958,7 @@ private fun GuideProgramDialog(
                             enabled = !busy,
                             style = TvButtonStyle.Secondary,
                             focusRequester = nextFocus(),
+                            modifier = btnModifier,
                         )
                         TvButton(
                             text = "Record all episodes",
@@ -878,6 +967,7 @@ private fun GuideProgramDialog(
                             enabled = !busy,
                             style = TvButtonStyle.Secondary,
                             focusRequester = nextFocus(),
+                            modifier = btnModifier,
                         )
                     }
                     if (rule != null && rule.canManage) {
@@ -888,6 +978,7 @@ private fun GuideProgramDialog(
                                 enabled = !busy,
                                 style = TvButtonStyle.Secondary,
                                 focusRequester = nextFocus(),
+                            modifier = btnModifier,
                             )
                         }
                         if (rule.mode != "all") {
@@ -897,6 +988,7 @@ private fun GuideProgramDialog(
                                 enabled = !busy,
                                 style = TvButtonStyle.Secondary,
                                 focusRequester = nextFocus(),
+                            modifier = btnModifier,
                             )
                         }
                         TvButton(
@@ -905,6 +997,7 @@ private fun GuideProgramDialog(
                             enabled = !busy,
                             style = TvButtonStyle.Danger,
                             focusRequester = nextFocus(),
+                            modifier = btnModifier,
                         )
                     }
                     if (recording != null && recording.canManage) {
@@ -914,6 +1007,7 @@ private fun GuideProgramDialog(
                             enabled = !busy,
                             style = TvButtonStyle.Danger,
                             focusRequester = nextFocus(),
+                            modifier = btnModifier,
                         )
                     }
                     if (recording != null && !recording.canManage) {

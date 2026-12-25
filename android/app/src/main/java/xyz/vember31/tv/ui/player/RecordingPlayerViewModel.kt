@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import xyz.vember31.tv.TvApplication
+import xyz.vember31.tv.ui.DeviceMode
 import xyz.vember31.tv.data.MarkerDto
 import xyz.vember31.tv.data.RecordingDto
 import xyz.vember31.tv.data.durationMs
@@ -148,7 +149,7 @@ class RecordingPlayerViewModel(
         PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "The recording file couldn't be loaded from the server (it may still be finalizing)."
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "Network problem while loading this recording."
-        PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED -> "This recording uses a format this TV can't decode."
+        PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED -> if (DeviceMode.isTv) "This recording uses a format this TV can't decode." else "This recording uses a format this device can't decode."
         else -> "Playback failed${error.cause?.message?.let { ": $it" } ?: ""}"
     }
 
@@ -285,6 +286,14 @@ class RecordingPlayerViewModel(
         val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: _state.value.durationMs
         val cur = player.currentPosition
         var target = (cur + deltaMs).coerceAtLeast(0)
+        if (dur > 0) target = target.coerceAtMost(dur - 500).coerceAtLeast(0)
+        player.seekTo(target)
+        _state.update { it.copy(positionMs = target, message = null) }
+    }
+
+    fun seekTo(targetMs: Long) {
+        val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: _state.value.durationMs
+        var target = targetMs.coerceAtLeast(0)
         if (dur > 0) target = target.coerceAtMost(dur - 500).coerceAtLeast(0)
         player.seekTo(target)
         _state.update { it.copy(positionMs = target, message = null) }

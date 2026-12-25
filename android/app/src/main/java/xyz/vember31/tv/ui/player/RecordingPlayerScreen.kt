@@ -1,6 +1,7 @@
 package xyz.vember31.tv.ui.player
 
 import xyz.vember31.tv.ui.components.focusWhenReady
+import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -9,6 +10,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +23,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Forward30
@@ -54,6 +59,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -62,6 +68,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -77,7 +85,9 @@ import xyz.vember31.tv.data.endMs
 import xyz.vember31.tv.data.episodeLabel
 import xyz.vember31.tv.data.positionLabel
 import xyz.vember31.tv.data.startMs
+import xyz.vember31.tv.ui.LocalDeviceUi
 import xyz.vember31.tv.ui.PlayerToast
+import xyz.vember31.tv.ui.adaptiveSafeArea
 import xyz.vember31.tv.ui.components.LogoArtwork
 import xyz.vember31.tv.ui.components.Tag
 import xyz.vember31.tv.ui.components.TvButton
@@ -92,6 +102,7 @@ fun RecordingPlayerScreen(
     onExit: () -> Unit,
 ) {
     val app = LocalContext.current.applicationContext as TvApplication
+    val ui = LocalDeviceUi.current
     val vm: RecordingPlayerViewModel = remember { RecordingPlayerViewModel(app, recordingId, restart) }
     DisposableEffect(Unit) {
         onDispose { vm.release() }
@@ -101,6 +112,7 @@ fun RecordingPlayerScreen(
 
     var overlayVisible by remember { mutableStateOf(false) }
     var showIntro by remember { mutableStateOf(false) }
+    var seekFlash by remember { mutableStateOf<String?>(null) }
     val rootFocus = remember { FocusRequester() }
     val overlayFirst = remember { FocusRequester() }
     val retryFocus = remember { FocusRequester() }
@@ -109,7 +121,20 @@ fun RecordingPlayerScreen(
     val activity = remember(view) { findActivity(view.context) }
     DisposableEffect(Unit) {
         activity?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        onDispose { activity?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+        if (!ui.isTv) {
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            val controller = activity?.let { WindowInsetsControllerCompat(it.window, it.window.decorView) }
+            controller?.hide(WindowInsetsCompat.Type.systemBars())
+            controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+        onDispose {
+            activity?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (!ui.isTv) {
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                val controller = activity?.let { WindowInsetsControllerCompat(it.window, it.window.decorView) }
+                controller?.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -137,6 +162,12 @@ fun RecordingPlayerScreen(
         if (state.message != null) {
             delay(2400)
             vm.clearMessage()
+        }
+    }
+    LaunchedEffect(seekFlash) {
+        if (seekFlash != null) {
+            delay(750)
+            seekFlash = null
         }
     }
     LaunchedEffect(overlayVisible) {
@@ -229,12 +260,38 @@ fun RecordingPlayerScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
+        if (ui.isTouch) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(state.error, overlayVisible, rec?.id) {
+                        detectTapGestures(
+                            onTap = {
+                                if (state.error == null && rec != null) {
+                                    if (overlayVisible) hideOverlay() else showOverlay()
+                                }
+                            },
+                            onDoubleTap = { pos ->
+                                if (state.error == null && rec != null) {
+                                    val delta = if (pos.x < size.width / 2f) -10_000L else 30_000L
+                                    vm.seekBy(delta)
+                                    seekFlash = if (delta < 0) "−10 seconds" else "+30 seconds"
+                                }
+                            },
+                        )
+                    },
+            )
+        }
+
         // Intro card when playback starts
         AnimatedVisibility(
             visible = showIntro && !overlayVisible && state.error == null && rec != null,
             enter = fadeIn(),
             exit = fadeOut(),
-            modifier = Modifier.align(Alignment.TopStart).padding(start = 46.dp, top = 34.dp),
+            modifier = Modifier.align(Alignment.TopStart).adaptiveSafeArea().padding(
+                start = if (ui.isCompact) 12.dp else 46.dp,
+                top = if (ui.isCompact) 12.dp else 34.dp,
+            ),
         ) {
             if (rec != null) RecordingIntroCard(rec)
         }
@@ -254,7 +311,7 @@ fun RecordingPlayerScreen(
                 }
             }
         } else if (state.buffering && state.error == null && !overlayVisible) {
-            Box(modifier = Modifier.align(Alignment.TopEnd).padding(28.dp)) {
+            Box(modifier = Modifier.align(Alignment.TopEnd).adaptiveSafeArea().padding(if (ui.isCompact) 12.dp else 28.dp)) {
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
@@ -271,14 +328,20 @@ fun RecordingPlayerScreen(
 
         if (!overlayVisible && state.error == null && state.activeSkip != null) {
             PlayerToast(
-                text = "Commercials skipped · press Back to undo",
+                text = if (ui.isTv) "Commercials skipped · press Back to undo" else "Commercials skipped · Back undoes it",
                 accent = TvColors.Success,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 44.dp),
+                modifier = Modifier.align(Alignment.BottomCenter).adaptiveSafeArea().padding(bottom = if (ui.isCompact) 16.dp else 44.dp),
             )
         } else if (!overlayVisible && state.error == null && state.message != null) {
             PlayerToast(
                 text = state.message ?: "",
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 44.dp),
+                modifier = Modifier.align(Alignment.BottomCenter).adaptiveSafeArea().padding(bottom = if (ui.isCompact) 16.dp else 44.dp),
+            )
+        }
+        if (!overlayVisible && state.error == null && seekFlash != null) {
+            PlayerToast(
+                text = seekFlash ?: "",
+                modifier = Modifier.align(Alignment.Center),
             )
         }
 
@@ -289,6 +352,7 @@ fun RecordingPlayerScreen(
                 firstFocus = overlayFirst,
                 onTogglePlay = vm::togglePlayPause,
                 onSeek = vm::seekBy,
+                onSeekTo = vm::seekTo,
                 onToggleAutoSkip = vm::toggleAutoSkip,
                 onUndoSkip = vm::undoLastSkip,
                 onHide = { hideOverlay() },
@@ -304,11 +368,15 @@ fun RecordingPlayerScreen(
             ) {
                 Column(
                     modifier = Modifier
-                        .width(760.dp)
+                        .then(if (ui.isTv) Modifier.width(760.dp) else Modifier.fillMaxWidth().padding(horizontal = 16.dp))
                         .clip(RoundedCornerShape(28.dp))
                         .background(TvColors.Surface)
                         .border(1.dp, TvColors.Outline, RoundedCornerShape(28.dp))
-                        .padding(horizontal = 36.dp, vertical = 30.dp),
+                        .adaptiveSafeArea()
+                        .padding(
+                            horizontal = if (ui.isCompact) 20.dp else 36.dp,
+                            vertical = if (ui.isCompact) 22.dp else 30.dp,
+                        ),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Box(
@@ -335,14 +403,27 @@ fun RecordingPlayerScreen(
                         textAlign = TextAlign.Center,
                     )
                     Spacer(Modifier.height(22.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        TvButton(
-                            text = "Try again",
-                            onClick = vm::retry,
-                            icon = Icons.Rounded.Refresh,
-                            focusRequester = retryFocus,
-                        )
-                        TvButton("Back", onExit, style = TvButtonStyle.Secondary)
+                    if (ui.isNarrow) {
+                        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            TvButton(
+                                text = "Try again",
+                                onClick = vm::retry,
+                                icon = Icons.Rounded.Refresh,
+                                focusRequester = retryFocus,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            TvButton("Back", onExit, style = TvButtonStyle.Secondary, modifier = Modifier.fillMaxWidth())
+                        }
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            TvButton(
+                                text = "Try again",
+                                onClick = vm::retry,
+                                icon = Icons.Rounded.Refresh,
+                                focusRequester = retryFocus,
+                            )
+                            TvButton("Back", onExit, style = TvButtonStyle.Secondary)
+                        }
                     }
                 }
             }
@@ -352,23 +433,27 @@ fun RecordingPlayerScreen(
 
 @Composable
 private fun RecordingIntroCard(rec: RecordingDto) {
+    val ui = LocalDeviceUi.current
     Column(
         modifier = Modifier
-            .width(720.dp)
+            .then(if (ui.isTv) Modifier.width(720.dp) else Modifier.fillMaxWidth())
             .clip(RoundedCornerShape(24.dp))
             .background(Brush.linearGradient(listOf(TvColors.Surface.copy(alpha = 0.96f), TvColors.SurfaceElevated.copy(alpha = 0.9f))))
             .border(1.dp, TvColors.Outline, RoundedCornerShape(24.dp))
-            .padding(horizontal = 22.dp, vertical = 18.dp),
+            .padding(
+                horizontal = if (ui.isCompact) 14.dp else 22.dp,
+                vertical = if (ui.isCompact) 12.dp else 18.dp,
+            ),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             LogoArtwork(
                 url = rec.channelLogoUrl,
                 name = rec.channelName,
-                modifier = Modifier.size(54.dp),
+                modifier = Modifier.size(if (ui.isCompact) 42.dp else 54.dp),
                 shape = RoundedCornerShape(13.dp),
                 padding = 5.dp,
             )
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(if (ui.isCompact) 10.dp else 14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -403,12 +488,13 @@ private fun RecordingIntroCard(rec: RecordingDto) {
                     if (skip > 0 && rec.comskip?.mode == "mark") append(" · $skip auto-skip breaks")
                 }
             },
-            style = MaterialTheme.typography.bodyMedium,
+            style = if (ui.isCompact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
             color = TvColors.TextSecondary,
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            "Press OK for controls · Left/Right seeks · Back exits",
+            if (ui.isTv) "Press OK for controls · Left/Right seeks · Back exits"
+            else "Tap for controls · double-tap sides to seek · Back exits",
             style = MaterialTheme.typography.labelSmall,
             color = TvColors.TextMuted,
         )
@@ -422,11 +508,13 @@ private fun RecordingControlsOverlay(
     firstFocus: FocusRequester,
     onTogglePlay: () -> Unit,
     onSeek: (Long) -> Unit,
+    onSeekTo: (Long) -> Unit,
     onToggleAutoSkip: () -> Unit,
     onUndoSkip: () -> Unit,
     onHide: () -> Unit,
 ) {
-    Box(modifier = Modifier.fillMaxSize()) {
+    val ui = LocalDeviceUi.current
+    Box(modifier = Modifier.fillMaxSize().adaptiveSafeArea()) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -445,21 +533,25 @@ private fun RecordingControlsOverlay(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
-                .padding(start = 46.dp, end = 46.dp, top = 30.dp),
+                .padding(
+                    start = if (ui.isCompact) 16.dp else 46.dp,
+                    end = if (ui.isCompact) 16.dp else 46.dp,
+                    top = if (ui.isCompact) 12.dp else 30.dp,
+                ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             LogoArtwork(
                 url = recording.channelLogoUrl,
                 name = recording.channelName,
-                modifier = Modifier.size(54.dp),
+                modifier = Modifier.size(if (ui.isCompact) 40.dp else 54.dp),
                 shape = RoundedCornerShape(13.dp),
                 padding = 5.dp,
             )
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(if (ui.isCompact) 10.dp else 14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     recording.title,
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = if (ui.isCompact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
                     color = TvColors.TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -468,19 +560,24 @@ private fun RecordingControlsOverlay(
                     buildString {
                         recording.episodeLabel()?.let { append(it).append(" · ") }
                         append("CH ${recording.channelNumber.ifBlank { "—" }} · ${recording.channelName}")
-                        append(" · ")
-                        append(recording.startMs().let { "${it.dayLabel()} ${clockRange(it, recording.endMs())}" })
+                        if (!ui.isCompact) {
+                            append(" · ")
+                            append(recording.startMs().let { "${it.dayLabel()} ${clockRange(it, recording.endMs())}" })
+                        }
                     },
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = if (ui.isCompact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
                     color = TvColors.TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
             if (recording.isInProgress) {
-                Tag("RECORDING NOW", color = TvColors.Live)
+                Tag(if (ui.isCompact) "REC" else "RECORDING NOW", color = TvColors.Live)
             } else if (state.autoSkip && (recording.comskip?.markers?.size ?: 0) > 0) {
-                Tag("Auto-skip on · ${recording.comskip?.markers?.size} breaks", color = TvColors.Success)
+                Tag(
+                    if (ui.isCompact) "Auto-skip" else "Auto-skip on · ${recording.comskip?.markers?.size} breaks",
+                    color = TvColors.Success,
+                )
             }
         }
 
@@ -489,15 +586,19 @@ private fun RecordingControlsOverlay(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
-                .padding(start = 46.dp, end = 46.dp, bottom = 28.dp),
+                .padding(
+                    start = if (ui.isCompact) 16.dp else 46.dp,
+                    end = if (ui.isCompact) 16.dp else 46.dp,
+                    bottom = if (ui.isCompact) 12.dp else 28.dp,
+                ),
         ) {
             if (state.message != null) {
-                PlayerToast(text = state.message ?: "", modifier = Modifier.padding(bottom = 10.dp))
+                PlayerToast(text = state.message ?: "", modifier = Modifier.padding(bottom = 8.dp))
             } else if (state.activeSkip != null) {
                 PlayerToast(
-                    text = "Commercials skipped · Back undoes it",
+                    text = if (ui.isTv) "Commercials skipped · Back undoes it" else "Commercials skipped · Back undoes it",
                     accent = TvColors.Success,
-                    modifier = Modifier.padding(bottom = 10.dp),
+                    modifier = Modifier.padding(bottom = 8.dp),
                 )
             }
             TimelineBar(
@@ -505,25 +606,31 @@ private fun RecordingControlsOverlay(
                 durationMs = state.durationMs,
                 markers = if (recording.comskip?.mode == "mark") recording.comskip?.markers.orEmpty() else emptyList(),
                 inProgress = recording.isInProgress,
+                onSeekTo = onSeekTo,
                 modifier = Modifier.fillMaxWidth(),
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(if (ui.isCompact) 2.dp else 6.dp))
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     state.positionMs.coerceAtLeast(0).positionLabel(),
-                    style = MaterialTheme.typography.titleMedium,
+                    style = if (ui.isCompact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
                     color = TvColors.TextPrimary,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
                     " / " + (if (state.durationMs > 0) state.durationMs.positionLabel() else "live"),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = TvColors.TextSecondary,
                 )
                 Spacer(Modifier.weight(1f))
                 if (recording.isInProgress) {
-                    Text("Recording in progress · seeking within recorded portion", style = MaterialTheme.typography.labelMedium, color = TvColors.TextMuted)
-                } else {
+                    Text(
+                        if (ui.isCompact) "Recording in progress" else "Recording in progress · seeking within recorded portion",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TvColors.TextMuted,
+                        maxLines = 1,
+                    )
+                } else if (!ui.isCompact) {
                     Text(
                         "Left/Right seek ±10s/30s while hidden · Back hides controls",
                         style = MaterialTheme.typography.labelMedium,
@@ -531,25 +638,59 @@ private fun RecordingControlsOverlay(
                     )
                 }
             }
-            Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                TvButton(
-                    text = if (state.playing) "Pause" else "Play",
-                    onClick = onTogglePlay,
-                    icon = if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    focusRequester = firstFocus,
-                )
-                TvButton("−10 seconds", { onSeek(-10_000) }, icon = Icons.Rounded.Replay10, style = TvButtonStyle.Secondary)
-                TvButton("+30 seconds", { onSeek(30_000) }, icon = Icons.Rounded.Forward30, style = TvButtonStyle.Secondary)
-                TvButton(
-                    text = if (state.autoSkip) "Auto-skip: On" else "Auto-skip: Off",
-                    onClick = onToggleAutoSkip,
-                    style = TvButtonStyle.Secondary,
-                )
-                if (state.activeSkip != null) {
-                    TvButton("Undo skip", onUndoSkip, style = TvButtonStyle.Secondary)
+            Spacer(Modifier.height(if (ui.isCompact) 8.dp else 12.dp))
+            if (ui.isCompact) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TvButton(
+                            text = if (state.playing) "Pause" else "Play",
+                            onClick = onTogglePlay,
+                            icon = if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            focusRequester = firstFocus,
+                        )
+                        TvButton("−10s", { onSeek(-10_000) }, icon = Icons.Rounded.Replay10, style = TvButtonStyle.Secondary)
+                        TvButton("+30s", { onSeek(30_000) }, icon = Icons.Rounded.Forward30, style = TvButtonStyle.Secondary)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TvButton(
+                            text = if (state.autoSkip) "Auto-skip: On" else "Auto-skip: Off",
+                            onClick = onToggleAutoSkip,
+                            style = TvButtonStyle.Secondary,
+                        )
+                        if (state.activeSkip != null) {
+                            TvButton("Undo skip", onUndoSkip, style = TvButtonStyle.Secondary)
+                        }
+                        TvButton("Hide", onHide, style = TvButtonStyle.Ghost)
+                    }
                 }
-                TvButton("Hide", onHide, style = TvButtonStyle.Ghost)
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TvButton(
+                        text = if (state.playing) "Pause" else "Play",
+                        onClick = onTogglePlay,
+                        icon = if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        focusRequester = firstFocus,
+                    )
+                    TvButton("−10 seconds", { onSeek(-10_000) }, icon = Icons.Rounded.Replay10, style = TvButtonStyle.Secondary)
+                    TvButton("+30 seconds", { onSeek(30_000) }, icon = Icons.Rounded.Forward30, style = TvButtonStyle.Secondary)
+                    TvButton(
+                        text = if (state.autoSkip) "Auto-skip: On" else "Auto-skip: Off",
+                        onClick = onToggleAutoSkip,
+                        style = TvButtonStyle.Secondary,
+                    )
+                    if (state.activeSkip != null) {
+                        TvButton("Undo skip", onUndoSkip, style = TvButtonStyle.Secondary)
+                    }
+                    TvButton("Hide", onHide, style = TvButtonStyle.Ghost)
+                }
             }
         }
     }
@@ -562,47 +703,84 @@ private fun TimelineBar(
     markers: List<MarkerDto>,
     inProgress: Boolean,
     modifier: Modifier = Modifier,
+    onSeekTo: ((Long) -> Unit)? = null,
 ) {
+    val ui = LocalDeviceUi.current
     val fraction = if (durationMs > 0) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-    Canvas(modifier = modifier.height(14.dp)) {
-        val h = size.height
-        val barH = 6.dp.toPx()
-        val top = (h - barH) / 2f
-        val radius = CornerRadius(barH / 2f, barH / 2f)
-        drawRoundRect(
-            color = Color.White.copy(alpha = 0.16f),
-            topLeft = Offset(0f, top),
-            size = Size(size.width, barH),
-            cornerRadius = radius,
-        )
-        if (durationMs > 0) {
-            markers.forEach { m ->
-                val startF = (m.startMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                val endF = (m.endMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                if (endF > startF) {
-                    drawRoundRect(
-                        color = TvColors.Secondary.copy(alpha = 0.82f),
-                        topLeft = Offset(startF * size.width, top),
-                        size = Size((endF - startF) * size.width, barH),
-                        cornerRadius = radius,
-                    )
+    var scrub by remember { mutableStateOf<Float?>(null) }
+    val shownFraction = scrub ?: fraction
+    val seekEnabled = ui.isTouch && onSeekTo != null && durationMs > 0
+    Box(
+        modifier = modifier
+            .height(if (ui.isTouch) 36.dp else 14.dp)
+            .then(
+                if (!seekEnabled) Modifier
+                else Modifier
+                    .pointerInput(durationMs, onSeekTo) {
+                        detectTapGestures { pos ->
+                            val f = (pos.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            onSeekTo?.invoke((f * durationMs).toLong())
+                        }
+                    }
+                    .pointerInput(durationMs, onSeekTo) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { pos ->
+                                scrub = (pos.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            },
+                            onHorizontalDrag = { change, _ ->
+                                change.consume()
+                                scrub = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            },
+                            onDragEnd = {
+                                scrub?.let { f -> onSeekTo?.invoke((f * durationMs).toLong()) }
+                                scrub = null
+                            },
+                            onDragCancel = { scrub = null },
+                        )
+                    },
+            ),
+    ) {
+        Canvas(modifier = Modifier.align(Alignment.Center).fillMaxWidth().height(14.dp)) {
+            val h = size.height
+            val barH = (if (ui.isTouch) 8.dp else 6.dp).toPx()
+            val top = (h - barH) / 2f
+            val radius = CornerRadius(barH / 2f, barH / 2f)
+            drawRoundRect(
+                color = Color.White.copy(alpha = 0.16f),
+                topLeft = Offset(0f, top),
+                size = Size(size.width, barH),
+                cornerRadius = radius,
+            )
+            if (durationMs > 0) {
+                markers.forEach { m ->
+                    val startF = (m.startMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                    val endF = (m.endMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                    if (endF > startF) {
+                        drawRoundRect(
+                            color = TvColors.Secondary.copy(alpha = 0.82f),
+                            topLeft = Offset(startF * size.width, top),
+                            size = Size((endF - startF) * size.width, barH),
+                            cornerRadius = radius,
+                        )
+                    }
                 }
+                drawRoundRect(
+                    color = TvColors.Primary,
+                    topLeft = Offset(0f, top),
+                    size = Size(shownFraction * size.width, barH),
+                    cornerRadius = radius,
+                )
+                val cx = shownFraction * size.width
+                val r = if (ui.isTouch) 7.dp.toPx() else 4.dp.toPx()
+                drawCircle(color = Color.White, radius = r, center = Offset(cx.coerceIn(r, size.width - r), h / 2f))
+            } else if (inProgress) {
+                drawRoundRect(
+                    color = TvColors.Primary,
+                    topLeft = Offset(0f, top),
+                    size = Size(shownFraction * size.width, barH),
+                    cornerRadius = radius,
+                )
             }
-            drawRoundRect(
-                color = TvColors.Primary,
-                topLeft = Offset(0f, top),
-                size = Size(fraction * size.width, barH),
-                cornerRadius = radius,
-            )
-            val cx = fraction * size.width
-            drawCircle(color = Color.White, radius = 4.dp.toPx(), center = Offset(cx.coerceIn(4.dp.toPx(), size.width - 4.dp.toPx()), h / 2f))
-        } else if (inProgress) {
-            drawRoundRect(
-                color = TvColors.Primary,
-                topLeft = Offset(0f, top),
-                size = Size(fraction * size.width, barH),
-                cornerRadius = radius,
-            )
         }
     }
 }

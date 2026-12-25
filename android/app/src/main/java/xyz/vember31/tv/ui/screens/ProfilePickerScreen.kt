@@ -44,6 +44,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import xyz.vember31.tv.AppViewModel
 import xyz.vember31.tv.data.StoredProfile
+import xyz.vember31.tv.ui.LocalDeviceUi
+import xyz.vember31.tv.ui.adaptiveSafeArea
 import xyz.vember31.tv.ui.components.FocusableCard
 import xyz.vember31.tv.ui.components.Tag
 import xyz.vember31.tv.ui.theme.TvColors
@@ -51,6 +53,8 @@ import xyz.vember31.tv.ui.components.heroBackdropBrush
 
 @Composable
 fun ProfilePickerScreen(appVm: AppViewModel) {
+    val ui = LocalDeviceUi.current
+    val hPad = if (ui.isTv) 48.dp else 20.dp
     val state by appVm.container.session.state.collectAsStateWithLifecycle()
     val profiles = state.profiles
     val focusRequesters = remember(profiles.size) { List(profiles.size + 1) { FocusRequester() } }
@@ -74,24 +78,24 @@ fun ProfilePickerScreen(appVm: AppViewModel) {
                 .fillMaxSize()
                 .background(heroBackdropBrush(TvColors.Primary)),
         )
-        Column(modifier = Modifier.fillMaxSize().padding(vertical = 18.dp)) {
+        Column(modifier = Modifier.fillMaxSize().adaptiveSafeArea().padding(vertical = if (ui.isTv) 18.dp else 10.dp)) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 48.dp),
+                    .padding(horizontal = hPad),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 BrandMark(compact = true)
                 Spacer(Modifier.weight(1f))
                 Text(
-                    "Pocket ID · ${profiles.size} ${if (profiles.size == 1) "profile" else "profiles"} on this TV",
+                    "Pocket ID · ${profiles.size} ${if (profiles.size == 1) "profile" else "profiles"} on ${if (ui.isTv) "this TV" else "this device"}",
                     style = MaterialTheme.typography.labelMedium,
                     color = TvColors.TextMuted,
                 )
             }
             Spacer(Modifier.height(16.dp))
-            Column(modifier = Modifier.padding(horizontal = 48.dp)) {
-                Text("Who's watching?", style = MaterialTheme.typography.headlineLarge, color = TvColors.TextPrimary)
+            Column(modifier = Modifier.padding(horizontal = hPad)) {
+                Text("Who's watching?", style = if (ui.isCompact) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineLarge, color = TvColors.TextPrimary)
                 Spacer(Modifier.height(4.dp))
                 Text(
                     "Every viewer gets their own favorites, resume positions and DVR history. The DVR library itself is shared.",
@@ -102,8 +106,8 @@ fun ProfilePickerScreen(appVm: AppViewModel) {
             Spacer(Modifier.height(10.dp))
             LazyRow(
                 modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 48.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                contentPadding = PaddingValues(horizontal = hPad, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (ui.isCompact) 14.dp else 20.dp),
             ) {
                 itemsIndexed(profiles, key = { _, p -> p.sub }) { index, profile ->
                     ProfileCard(
@@ -123,13 +127,14 @@ fun ProfilePickerScreen(appVm: AppViewModel) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 48.dp),
+                    .padding(horizontal = hPad),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = TvColors.TextMuted, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    "Use the remote to pick a profile. Profiles can also be added later from Settings.",
+                    if (ui.isTv) "Use the remote to pick a profile. Profiles can also be added later from Settings."
+                    else "Tap a profile. Profiles can also be added later from Settings.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TvColors.TextMuted,
                 )
@@ -144,10 +149,11 @@ private fun ProfileCard(
     focusRequester: FocusRequester?,
     onClick: () -> Unit,
 ) {
+    val ui = LocalDeviceUi.current
     val accent = TvColors.AccentPalette[profile.colorIndex % TvColors.AccentPalette.size]
     FocusableCard(
         onClick = onClick,
-        modifier = Modifier.width(204.dp).height(264.dp),
+        modifier = Modifier.width(if (ui.isCompact) 176.dp else 204.dp).height(if (ui.isCompact) 236.dp else 264.dp),
         shape = RoundedCornerShape(26.dp),
         focusedScale = 1.065f,
         background = TvColors.Surface,
@@ -208,7 +214,11 @@ private fun ProfileCard(
             )
             Spacer(Modifier.weight(1f))
             Text(
-                text = if (profile.needsLogin) "Press OK to sign in again" else "Press OK to watch",
+                text = if (profile.needsLogin) {
+                    if (ui.isTv) "Press OK to sign in again" else "Tap to sign in again"
+                } else {
+                    if (ui.isTv) "Press OK to watch" else "Tap to watch"
+                },
                 style = MaterialTheme.typography.labelMedium,
                 color = if (focused) Color.White else TvColors.TextMuted,
                 modifier = Modifier.padding(bottom = 12.dp),
@@ -222,9 +232,10 @@ private fun AddProfileCard(
     focusRequester: FocusRequester?,
     onClick: () -> Unit,
 ) {
+    val ui = LocalDeviceUi.current
     FocusableCard(
         onClick = onClick,
-        modifier = Modifier.width(204.dp).height(264.dp),
+        modifier = Modifier.width(if (ui.isCompact) 176.dp else 204.dp).height(if (ui.isCompact) 236.dp else 264.dp),
         shape = RoundedCornerShape(26.dp),
         focusedScale = 1.065f,
         background = TvColors.Surface.copy(alpha = 0.55f),

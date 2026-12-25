@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -86,6 +87,8 @@ import xyz.vember31.tv.data.nowMs
 import xyz.vember31.tv.data.positionLabel
 import xyz.vember31.tv.data.timeRangeLabel
 import xyz.vember31.tv.data.userMessage
+import xyz.vember31.tv.ui.LocalDeviceUi
+import xyz.vember31.tv.ui.adaptiveSafeArea
 import xyz.vember31.tv.ui.components.EmptyState
 import xyz.vember31.tv.ui.components.ErrorState
 import xyz.vember31.tv.ui.components.FocusableCard
@@ -115,6 +118,7 @@ fun RecordingsScreen(
     focusSignal: Int,
     onOpenDetail: (Int) -> Unit,
 ) {
+    val ui = LocalDeviceUi.current
     val state by vm.state.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableStateOf(RecordingsTab.InProgress) }
     val firstFocus = remember { FocusRequester() }
@@ -169,15 +173,23 @@ fun RecordingsScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            Column(modifier = Modifier.padding(start = 32.dp, end = 32.dp, top = 16.dp)) {
-                Text("Recordings", style = MaterialTheme.typography.headlineLarge, color = TvColors.TextPrimary)
+            Column(modifier = Modifier.padding(start = ui.horizontalPadding, end = ui.horizontalPadding, top = ui.topPadding)) {
+                Text(
+                    "Recordings",
+                    style = if (ui.isCompact) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineLarge,
+                    color = TvColors.TextPrimary,
+                )
                 Text(
                     "Shared DVR library · only the owner or an admin can change a recording",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TvColors.TextSecondary,
                 )
-                Spacer(Modifier.height(16.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.height(if (ui.isCompact) 12.dp else 16.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(if (ui.isCompact) 8.dp else 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     RecordingsTab.entries.forEach { t ->
                         val selected = t == tab
                         val count = when (t) {
@@ -195,11 +207,14 @@ fun RecordingsScreen(
                             borderColor = if (selected) TvColors.Primary else TvColors.OutlineSoft,
                             focusRingColor = TvColors.PrimaryBright,
                             focusRequester = tabRequesters[t],
-                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                            contentPadding = PaddingValues(
+                                horizontal = if (ui.isCompact) 15.dp else 20.dp,
+                                vertical = if (ui.isCompact) 9.dp else 10.dp,
+                            ),
                         ) { focused ->
                             Text(
                                 label,
-                                style = MaterialTheme.typography.labelLarge,
+                                style = if (ui.isCompact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
                                 color = when {
                                     selected -> Color(0xFF05101F)
                                     focused -> Color.White
@@ -220,7 +235,12 @@ fun RecordingsScreen(
                     retryFocusRequester = retryFocus,
                 )
                 data != null -> {
-                    val padding = PaddingValues(start = 32.dp, end = 32.dp, top = 4.dp, bottom = 28.dp)
+                    val padding = PaddingValues(
+                        start = ui.horizontalPadding,
+                        end = ui.horizontalPadding,
+                        top = 4.dp,
+                        bottom = if (ui.isCompact) 20.dp else 28.dp,
+                    )
                     when (tab) {
                         RecordingsTab.InProgress -> InProgressTab(data, now, padding, firstFocus, onOpenDetail)
                         RecordingsTab.Upcoming -> UpcomingTab(data, now, padding, firstFocus, onOpenDetail)
@@ -238,7 +258,7 @@ fun RecordingsScreen(
 
         AnimatedVisibility(
             visible = toast != null,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 36.dp),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = 30.dp),
         ) {
             Box(
                 modifier = Modifier
@@ -318,59 +338,105 @@ private fun InProgressCard(
     focusRequester: FocusRequester?,
     onClick: () -> Unit,
 ) {
+    val ui = LocalDeviceUi.current
     FocusableCard(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().height(132.dp),
+        modifier = Modifier.fillMaxWidth().then(if (ui.isNarrow) Modifier else Modifier.height(132.dp)),
         shape = RoundedCornerShape(22.dp),
         focusedScale = 1.025f,
         background = TvColors.Surface,
         borderColor = TvColors.Live.copy(alpha = 0.45f),
         focusRequester = focusRequester,
-        contentPadding = PaddingValues(10.dp),
+        contentPadding = PaddingValues(if (ui.isNarrow) 10.dp else 10.dp),
     ) { _ ->
-        Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-            PosterArtwork(
-                url = recording.artworkUrl ?: recording.channelLogoUrl,
-                title = recording.title,
-                modifier = Modifier.width(196.dp).aspectRatio(16f / 9f),
-                shape = RoundedCornerShape(14.dp),
-            )
-            Spacer(Modifier.width(20.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Tag("RECORDING NOW", color = TvColors.Live, icon = Icons.Rounded.FiberManualRecord)
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        "CH ${recording.channelNumber.ifBlank { "—" }} · ${recording.channelName}",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = TvColors.TextSecondary,
-                    )
-                    recording.owner?.let { owner ->
-                        Spacer(Modifier.width(10.dp))
-                        Text("· ${owner.name}", style = MaterialTheme.typography.labelMedium, color = TvColors.TextMuted)
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    recording.title,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = TvColors.TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+        if (ui.isNarrow) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                PosterArtwork(
+                    url = recording.artworkUrl ?: recording.channelLogoUrl,
+                    title = recording.title,
+                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+                    shape = RoundedCornerShape(14.dp),
                 )
-                recording.subtitle?.takeIf { it.isNotBlank() }?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = TvColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Spacer(Modifier.height(6.dp))
-                ProgressBar(fraction = recording.inProgressFraction(now), modifier = Modifier.fillMaxWidth(0.8f), color = TvColors.Live)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "${recording.startMs().clockLabel()} – ${recording.endMs().clockLabel()} · ${recording.startMs().let { it.dayLabel() }} · selecting opens details & controls",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TvColors.TextMuted,
+                Spacer(Modifier.height(10.dp))
+                InProgressInfo(recording, now, compact = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp))
+            }
+        } else {
+            Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                PosterArtwork(
+                    url = recording.artworkUrl ?: recording.channelLogoUrl,
+                    title = recording.title,
+                    modifier = Modifier.width(196.dp).aspectRatio(16f / 9f),
+                    shape = RoundedCornerShape(14.dp),
                 )
+                Spacer(Modifier.width(20.dp))
+                InProgressInfo(recording, now, compact = false, modifier = Modifier.weight(1f))
             }
         }
+    }
+}
+
+@Composable
+private fun InProgressInfo(
+    recording: RecordingDto,
+    now: Long,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val ui = LocalDeviceUi.current
+    Column(modifier = modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Tag(if (compact) "REC" else "RECORDING NOW", color = TvColors.Live, icon = Icons.Rounded.FiberManualRecord)
+            Spacer(Modifier.width(if (compact) 8.dp else 10.dp))
+            Text(
+                "CH ${recording.channelNumber.ifBlank { "—" }} · ${recording.channelName}",
+                style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
+                color = TvColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (!compact) {
+                recording.owner?.let { owner ->
+                    Spacer(Modifier.width(10.dp))
+                    Text("· ${owner.name}", style = MaterialTheme.typography.labelMedium, color = TvColors.TextMuted)
+                }
+            }
+        }
+        if (compact) {
+            recording.owner?.let { owner ->
+                Spacer(Modifier.height(3.dp))
+                Text("Recorded by ${owner.name}", style = MaterialTheme.typography.labelSmall, color = TvColors.TextMuted)
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            recording.title,
+            style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+            color = TvColors.TextPrimary,
+            maxLines = if (compact) 2 else 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        recording.subtitle?.takeIf { it.isNotBlank() }?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = TvColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Spacer(Modifier.height(6.dp))
+        ProgressBar(
+            fraction = recording.inProgressFraction(now),
+            modifier = Modifier.fillMaxWidth(if (compact) 1f else 0.8f),
+            color = TvColors.Live,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            buildString {
+                append("${recording.startMs().clockLabel()} – ${recording.endMs().clockLabel()} · ${recording.startMs().let { it.dayLabel() }}")
+                append(" · ")
+                append(if (ui.isTv) "selecting opens details & controls" else "tap for details & controls")
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = TvColors.TextMuted,
+            maxLines = if (compact) 2 else 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -400,24 +466,28 @@ private fun UpcomingTab(
 
 @Composable
 private fun UpcomingRow(recording: RecordingDto, now: Long, focusRequester: FocusRequester?, onClick: () -> Unit) {
+    val ui = LocalDeviceUi.current
     FocusableCard(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().height(108.dp),
+        modifier = Modifier.fillMaxWidth().then(if (ui.isNarrow) Modifier else Modifier.height(108.dp)),
         shape = RoundedCornerShape(20.dp),
         focusedScale = 1.025f,
         background = TvColors.Surface,
         borderColor = TvColors.OutlineSoft,
         focusRequester = focusRequester,
-        contentPadding = PaddingValues(11.dp),
+        contentPadding = PaddingValues(if (ui.isNarrow) 10.dp else 11.dp),
     ) { _ ->
-        Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = if (ui.isNarrow) Modifier.fillMaxWidth() else Modifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             PosterArtwork(
                 url = recording.artworkUrl ?: recording.channelLogoUrl,
                 title = recording.title,
-                modifier = Modifier.width(160.dp).aspectRatio(16f / 9f),
+                modifier = Modifier.width(if (ui.isNarrow) 112.dp else 160.dp).aspectRatio(16f / 9f),
                 shape = RoundedCornerShape(13.dp),
             )
-            Spacer(Modifier.width(18.dp))
+            Spacer(Modifier.width(if (ui.isNarrow) 12.dp else 18.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -425,18 +495,26 @@ private fun UpcomingRow(recording: RecordingDto, now: Long, focusRequester: Focu
                         style = MaterialTheme.typography.labelLarge,
                         color = TvColors.Secondary,
                         fontWeight = FontWeight.Bold,
+                        maxLines = 1,
                     )
-                    Spacer(Modifier.width(10.dp))
+                    Spacer(Modifier.width(if (ui.isNarrow) 8.dp else 10.dp))
                     Text(
                         "CH ${recording.channelNumber.ifBlank { "—" }} · ${recording.channelName}",
                         style = MaterialTheme.typography.labelMedium,
                         color = TvColors.TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
                 }
                 Spacer(Modifier.height(4.dp))
-                Text(recording.title, style = MaterialTheme.typography.titleMedium, color = TvColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    recording.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TvColors.TextPrimary,
+                    maxLines = if (ui.isNarrow) 2 else 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 Spacer(Modifier.height(3.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     recording.episodeLabel()?.let {
@@ -447,10 +525,14 @@ private fun UpcomingRow(recording: RecordingDto, now: Long, focusRequester: Focu
                         "${recording.durationMs().let { d -> (0L).durationLabel(d) }}${recording.owner?.let { " · scheduled by ${it.name}" } ?: ""}",
                         style = MaterialTheme.typography.bodySmall,
                         color = TvColors.TextSecondary,
+                        maxLines = if (ui.isNarrow) 2 else 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
-            Tag("Scheduled", color = TvColors.Secondary, icon = Icons.Rounded.Schedule)
+            if (!ui.isNarrow) {
+                Tag("Scheduled", color = TvColors.Secondary, icon = Icons.Rounded.Schedule)
+            }
         }
     }
 }
@@ -471,12 +553,13 @@ private fun CompletedTab(
         )
         return
     }
+    val ui = LocalDeviceUi.current
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 210.dp),
+        columns = GridCells.Adaptive(minSize = if (ui.isCompact) 150.dp else 210.dp),
         modifier = Modifier.fillMaxSize(),
         contentPadding = padding,
-        horizontalArrangement = Arrangement.spacedBy(20.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (ui.isCompact) 12.dp else 20.dp),
+        verticalArrangement = Arrangement.spacedBy(if (ui.isCompact) 12.dp else 20.dp),
     ) {
         itemsIndexed(data.completed, key = { _, r -> r.id }) { index, rec ->
             PosterGridCard(
@@ -513,33 +596,37 @@ private fun SeriesRulesTab(
 
 @Composable
 private fun SeriesRuleRow(rule: SeriesRuleDto, focusRequester: FocusRequester?, onClick: () -> Unit) {
+    val ui = LocalDeviceUi.current
     FocusableCard(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().height(90.dp),
+        modifier = Modifier.fillMaxWidth().then(if (ui.isNarrow) Modifier else Modifier.height(90.dp)),
         shape = RoundedCornerShape(20.dp),
         focusedScale = 1.025f,
         background = TvColors.Surface,
         borderColor = TvColors.OutlineSoft,
         focusRequester = focusRequester,
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+        contentPadding = PaddingValues(horizontal = if (ui.isNarrow) 14.dp else 18.dp, vertical = 10.dp),
     ) { _ ->
-        Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = if (ui.isNarrow) Modifier.fillMaxWidth() else Modifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(if (ui.isNarrow) 38.dp else 44.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(TvColors.Primary.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.Star, contentDescription = null, tint = TvColors.PrimaryBright, modifier = Modifier.size(22.dp))
+                Icon(Icons.Rounded.Star, contentDescription = null, tint = TvColors.PrimaryBright, modifier = Modifier.size(if (ui.isNarrow) 20.dp else 22.dp))
             }
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(if (ui.isNarrow) 10.dp else 14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     rule.title.ifBlank { "Title or description rule" },
                     style = MaterialTheme.typography.titleMedium,
                     color = TvColors.TextPrimary,
-                    maxLines = 1,
+                    maxLines = if (ui.isNarrow) 2 else 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(3.dp))
@@ -561,7 +648,7 @@ private fun SeriesRuleRow(rule: SeriesRuleDto, focusRequester: FocusRequester?, 
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = TvColors.TextSecondary,
-                    maxLines = 1,
+                    maxLines = if (ui.isNarrow) 2 else 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(3.dp))
@@ -571,10 +658,12 @@ private fun SeriesRuleRow(rule: SeriesRuleDto, focusRequester: FocusRequester?, 
                     color = TvColors.TextMuted,
                 )
             }
-            if (rule.canManage) {
-                Tag("Can manage", color = TvColors.PrimaryBright)
-            } else {
-                Tag("View only", color = TvColors.TextMuted)
+            if (!ui.isNarrow) {
+                if (rule.canManage) {
+                    Tag("Can manage", color = TvColors.PrimaryBright)
+                } else {
+                    Tag("View only", color = TvColors.TextMuted)
+                }
             }
         }
     }
@@ -587,6 +676,7 @@ private fun SeriesRuleDialog(
     onDismiss: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val ui = LocalDeviceUi.current
     val closeFocus = remember { FocusRequester() }
     BackHandler(onBack = onDismiss)
     LaunchedEffect(Unit) {
@@ -598,20 +688,39 @@ private fun SeriesRuleDialog(
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Box(
-            modifier = Modifier.fillMaxSize().background(TvColors.Overlay).padding(horizontal = 190.dp, vertical = 20.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .background(TvColors.Overlay)
+                .adaptiveSafeArea()
+                .padding(
+                    horizontal = when {
+                        ui.isTv -> 190.dp
+                        ui.isNarrow -> 16.dp
+                        else -> 48.dp
+                    },
+                    vertical = if (ui.isTv) 20.dp else 12.dp,
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(26.dp))
+                    .clip(RoundedCornerShape(if (ui.isCompact) 22.dp else 26.dp))
                     .background(TvColors.Surface)
-                    .border(1.dp, TvColors.Outline, RoundedCornerShape(26.dp))
-                    .padding(horizontal = 32.dp, vertical = 28.dp),
+                    .border(1.dp, TvColors.Outline, RoundedCornerShape(if (ui.isCompact) 22.dp else 26.dp))
+                    .verticalScroll(rememberScrollState())
+                    .padding(
+                        horizontal = if (ui.isCompact) 20.dp else 32.dp,
+                        vertical = if (ui.isCompact) 22.dp else 28.dp,
+                    ),
             ) {
                 Text("Series rule", style = MaterialTheme.typography.labelLarge, color = TvColors.PrimaryBright)
                 Spacer(Modifier.height(4.dp))
-                Text(rule.title.ifBlank { "Title or description rule" }, style = MaterialTheme.typography.headlineMedium, color = TvColors.TextPrimary)
+                Text(
+                    rule.title.ifBlank { "Title or description rule" },
+                    style = if (ui.isCompact) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium,
+                    color = TvColors.TextPrimary,
+                )
                 Spacer(Modifier.height(10.dp))
                 Text(
                     buildString {
@@ -636,11 +745,20 @@ private fun SeriesRuleDialog(
                     Text(error, style = MaterialTheme.typography.bodyMedium, color = TvColors.Live)
                 }
                 Spacer(Modifier.height(22.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (rule.canManage) {
-                        TvButton("Delete rule", onDelete, style = TvButtonStyle.Danger, icon = Icons.Rounded.Delete)
+                if (ui.isNarrow) {
+                    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (rule.canManage) {
+                            TvButton("Delete rule", onDelete, style = TvButtonStyle.Danger, icon = Icons.Rounded.Delete, modifier = Modifier.fillMaxWidth())
+                        }
+                        TvButton("Close", onDismiss, style = TvButtonStyle.Secondary, focusRequester = closeFocus, modifier = Modifier.fillMaxWidth())
                     }
-                    TvButton("Close", onDismiss, style = TvButtonStyle.Secondary, focusRequester = closeFocus)
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (rule.canManage) {
+                            TvButton("Delete rule", onDelete, style = TvButtonStyle.Danger, icon = Icons.Rounded.Delete)
+                        }
+                        TvButton("Close", onDismiss, style = TvButtonStyle.Secondary, focusRequester = closeFocus)
+                    }
                 }
             }
         }
@@ -655,6 +773,7 @@ fun RecordingDetailOverlay(
     onClose: () -> Unit,
     onPlay: (recordingId: Int, restart: Boolean) -> Unit,
 ) {
+    val ui = LocalDeviceUi.current
     val state by vm.state.collectAsStateWithLifecycle()
     val data = state.data
     val recording = data?.let { d -> (d.inProgress + d.upcoming + d.completed).firstOrNull { it.id == recordingId } }
@@ -664,7 +783,6 @@ fun RecordingDetailOverlay(
     var confirmDelete by remember { mutableStateOf(false) }
     var toast by remember { mutableStateOf<String?>(null) }
     val firstFocus = remember { FocusRequester() }
-    val playFocus = remember { FocusRequester() }
 
     LaunchedEffect(recordingId) { vm.load(silent = vm.state.value.data != null) }
     LaunchedEffect(data, recording) {
@@ -710,7 +828,7 @@ fun RecordingDetailOverlay(
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = TvColors.Primary)
             }
-        } else {
+        } else if (ui.isTv) {
             Row(
                 modifier = Modifier
                     .fillMaxSize()
@@ -725,27 +843,7 @@ fun RecordingDetailOverlay(
                         monogramSize = 36,
                     )
                     Spacer(Modifier.height(12.dp))
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        when {
-                            recording.isInProgress -> Tag("Recording now", color = TvColors.Live, icon = Icons.Rounded.FiberManualRecord)
-                            recording.isScheduled() -> Tag("Scheduled", color = TvColors.Secondary, icon = Icons.Rounded.Schedule)
-                            recording.status == "interrupted" -> Tag("Partial recording", color = TvColors.Secondary)
-                            else -> Tag("Completed", color = TvColors.Success)
-                        }
-                        recording.comskip?.let { cs ->
-                            when {
-                                cs.mode == "mark" && cs.markers.isNotEmpty() -> Tag("Ad-skip · ${cs.markers.size} breaks", color = TvColors.Success)
-                                cs.mode == "mark" && cs.status == "completed" -> Tag("No commercials found", color = TvColors.TextSecondary)
-                                cs.mode == "cut" && cs.status == "completed" -> Tag("Commercials removed", color = TvColors.Success)
-                                cs.status == "error" -> Tag("Comskip failed", color = TvColors.Live)
-                                cs.status == "recording" || cs.status.isBlank() -> Unit
-                                else -> Tag("Comskip ${cs.status}", color = TvColors.TextMuted)
-                            }
-                        }
-                    }
+                    RecordingDetailTags(recording)
                     recording.owner?.let { owner ->
                         Spacer(Modifier.height(8.dp))
                         Text(
@@ -768,169 +866,113 @@ fun RecordingDetailOverlay(
                         .fillMaxHeight()
                         .verticalScroll(rememberScrollState()),
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "CH ${recording.channelNumber.ifBlank { "—" }} · ${recording.channelName}",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = TvColors.PrimaryBright,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            recording.startMs().let { "${it.dayLabel()} · ${clockRange(it, recording.endMs())}" },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TvColors.TextSecondary,
-                            maxLines = 1,
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Text(recording.title, style = MaterialTheme.typography.headlineMedium, color = TvColors.TextPrimary)
-                    recording.subtitle?.takeIf { it.isNotBlank() }?.let {
-                        Spacer(Modifier.height(2.dp))
-                        Text(it, style = MaterialTheme.typography.titleMedium, color = TvColors.TextSecondary)
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        recording.episodeLabel()?.let { Tag(it, color = TvColors.Primary) }
-                        Text(
-                            "${recording.durationMs().let { d -> (0L).durationLabel(d) }}${recording.owner?.let { " · ${it.name}" } ?: ""}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = TvColors.TextMuted,
-                        )
-                        recording.progress?.let { p ->
-                            if (p.completed) {
-                                Tag("Watched", color = TvColors.TextSecondary)
-                            } else if (p.positionMs > 5000) {
-                                Tag("Resume at ${p.positionMs.positionLabel()}", color = TvColors.PrimaryBright)
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    recording.description?.takeIf { it.isNotBlank() }?.let {
-                        Text(
-                            it,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TvColors.TextSecondary,
-                            maxLines = 4,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                    RecordingDetailMeta(recording)
                     Spacer(Modifier.height(12.dp))
                     if (error != null) {
-                        Text(error!!, style = MaterialTheme.typography.bodyMedium, color = TvColors.Live)
+                        Text(error ?: "", style = MaterialTheme.typography.bodyMedium, color = TvColors.Live)
                         Spacer(Modifier.height(8.dp))
                     }
-                    val resume = recording.resumePositionMs()
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        var focusGiven = false
-                        fun focus(): FocusRequester? {
-                            if (!focusGiven) {
-                                focusGiven = true
-                                return firstFocus
-                            }
-                            return null
-                        }
-                        if (recording.playable) {
-                            val primaryLabel = when {
-                                recording.isInProgress -> "Watch from the beginning"
-                                resume != null -> "Resume from ${resume.positionLabel()}"
-                                recording.progress?.completed == true -> "Play again"
-                                else -> "Play recording"
-                            }
-                            TvButton(
-                                text = primaryLabel,
-                                onClick = { onPlay(recording.id, false) },
-                                icon = Icons.Rounded.PlayArrow,
-                                enabled = !busy,
-                                focusRequester = focus(),
-                            )
-                            if (!recording.isInProgress && (resume != null || recording.progress?.completed == true)) {
-                                TvButton(
-                                    text = "Play from beginning",
-                                    onClick = { onPlay(recording.id, true) },
-                                    icon = Icons.Rounded.Refresh,
-                                    style = TvButtonStyle.Secondary,
-                                    enabled = !busy,
-                                )
-                            }
-                        }
-                        if (recording.isInProgress && recording.canManage) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                TvButton(
-                                    "+15 minutes",
-                                    { perform("Recording extended by 15 minutes") { vm.extendRecording(recording.id, 15) } },
-                                    style = TvButtonStyle.Secondary,
-                                    enabled = !busy,
-                                    focusRequester = if (!recording.playable) focus() else null,
-                                )
-                                TvButton(
-                                    "+30 minutes",
-                                    { perform("Recording extended by 30 minutes") { vm.extendRecording(recording.id, 30) } },
-                                    style = TvButtonStyle.Secondary,
-                                    enabled = !busy,
-                                )
-                                TvButton(
-                                    "Stop recording",
-                                    { perform("Recording stopped") { vm.stopRecording(recording.id) } },
-                                    style = TvButtonStyle.Danger,
-                                    enabled = !busy,
-                                )
-                            }
-                        }
-                        if (!recording.isInProgress && recording.playable && recording.canManage && recording.status == "completed") {
-                            TvButton(
-                                "Run comskip again",
-                                { perform("Comskip queued") { vm.runComskip(recording.id) } },
-                                icon = Icons.Rounded.Refresh,
-                                style = TvButtonStyle.Secondary,
-                                enabled = !busy,
-                                focusRequester = if (!recording.playable) focus() else null,
-                            )
-                        }
-                        if (recording.canManage) {
-                            TvButton(
-                                if (recording.isInProgress) "Stop and delete recording" else "Delete recording",
-                                { confirmDelete = true },
-                                icon = Icons.Rounded.Delete,
-                                style = TvButtonStyle.Danger,
-                                enabled = !busy,
-                            )
-                        } else {
-                            Text(
-                                "Only ${recording.owner?.name ?: "the owner"} or an admin can change or delete this recording.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TvColors.TextMuted,
-                            )
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TvButton(
-                                "Close",
-                                onClose,
-                                style = TvButtonStyle.Ghost,
-                                enabled = !busy,
-                                focusRequester = if (!recording.playable) focus() else null,
-                            )
-                            if (busy) {
-                                Spacer(Modifier.width(14.dp))
-                                CircularProgressIndicator(color = TvColors.Primary, strokeWidth = 2.5.dp, modifier = Modifier.size(20.dp))
-                            }
-                        }
-                    }
+                    RecordingDetailActions(
+                        recording = recording,
+                        busy = busy,
+                        narrow = false,
+                        includeClose = true,
+                        firstFocus = firstFocus,
+                        onPlay = { restart -> onPlay(recording.id, restart) },
+                        onExtend = { minutes -> perform("Recording extended by $minutes minutes") { vm.extendRecording(recording.id, minutes) } },
+                        onStop = { perform("Recording stopped") { vm.stopRecording(recording.id) } },
+                        onComskip = { perform("Comskip queued") { vm.runComskip(recording.id) } },
+                        onDelete = { confirmDelete = true },
+                        onClose = onClose,
+                    )
                 }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .adaptiveSafeArea()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Recording",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TvColors.PrimaryBright,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TvButton("Close", onClose, style = TvButtonStyle.Ghost, enabled = !busy)
+                }
+                Spacer(Modifier.height(8.dp))
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    PosterArtwork(
+                        url = recording.artworkUrl ?: recording.channelLogoUrl,
+                        title = recording.title,
+                        modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth().aspectRatio(16f / 9f),
+                        shape = RoundedCornerShape(20.dp),
+                        monogramSize = 36,
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                RecordingDetailTags(recording)
+                recording.owner?.let { owner ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Recorded by ${owner.name}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TvColors.TextMuted,
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                RecordingDetailMeta(recording)
+                Spacer(Modifier.height(12.dp))
+                if (error != null) {
+                    Text(error ?: "", style = MaterialTheme.typography.bodyMedium, color = TvColors.Live)
+                    Spacer(Modifier.height(8.dp))
+                }
+                RecordingDetailActions(
+                    recording = recording,
+                    busy = busy,
+                    narrow = ui.isNarrow,
+                    includeClose = false,
+                    firstFocus = firstFocus,
+                    onPlay = { restart -> onPlay(recording.id, restart) },
+                    onExtend = { minutes -> perform("Recording extended by $minutes minutes") { vm.extendRecording(recording.id, minutes) } },
+                    onStop = { perform("Recording stopped") { vm.stopRecording(recording.id) } },
+                    onComskip = { perform("Comskip queued") { vm.runComskip(recording.id) } },
+                    onDelete = { confirmDelete = true },
+                    onClose = onClose,
+                )
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    "Original file is kept untouched in mark mode; this app skips the commercial breaks for you.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TvColors.TextMuted,
+                )
+                Spacer(Modifier.height(24.dp))
             }
         }
 
         AnimatedVisibility(
             visible = toast != null,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 34.dp),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = 30.dp),
         ) {
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
                     .background(TvColors.SurfaceHigh)
                     .border(1.dp, TvColors.Primary.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
-                    .padding(horizontal = 24.dp, vertical = 13.dp),
+                    .padding(horizontal = if (ui.isCompact) 16.dp else 24.dp, vertical = if (ui.isCompact) 10.dp else 13.dp),
             ) {
-                Text(toast ?: "", style = MaterialTheme.typography.titleMedium, color = TvColors.TextPrimary)
+                Text(
+                    toast ?: "",
+                    style = if (ui.isCompact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+                    color = TvColors.TextPrimary,
+                )
             }
         }
     }
@@ -957,8 +999,223 @@ fun RecordingDetailOverlay(
 }
 
 @Composable
+private fun RecordingDetailTags(recording: RecordingDto) {
+    Row(
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        when {
+            recording.isInProgress -> Tag("Recording now", color = TvColors.Live, icon = Icons.Rounded.FiberManualRecord)
+            recording.isScheduled() -> Tag("Scheduled", color = TvColors.Secondary, icon = Icons.Rounded.Schedule)
+            recording.status == "interrupted" -> Tag("Partial recording", color = TvColors.Secondary)
+            else -> Tag("Completed", color = TvColors.Success)
+        }
+        recording.comskip?.let { cs ->
+            when {
+                cs.mode == "mark" && cs.markers.isNotEmpty() -> Tag("Ad-skip · ${cs.markers.size} breaks", color = TvColors.Success)
+                cs.mode == "mark" && cs.status == "completed" -> Tag("No commercials found", color = TvColors.TextSecondary)
+                cs.mode == "cut" && cs.status == "completed" -> Tag("Commercials removed", color = TvColors.Success)
+                cs.status == "error" -> Tag("Comskip failed", color = TvColors.Live)
+                cs.status == "recording" || cs.status.isBlank() -> Unit
+                else -> Tag("Comskip ${cs.status}", color = TvColors.TextMuted)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecordingDetailMeta(recording: RecordingDto) {
+    val ui = LocalDeviceUi.current
+    val metaScroll = rememberScrollState()
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "CH ${recording.channelNumber.ifBlank { "—" }} · ${recording.channelName}",
+                style = MaterialTheme.typography.labelLarge,
+                color = TvColors.PrimaryBright,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                recording.startMs().let { "${it.dayLabel()} · ${clockRange(it, recording.endMs())}" },
+                style = MaterialTheme.typography.bodySmall,
+                color = TvColors.TextSecondary,
+                maxLines = 1,
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            recording.title,
+            style = if (ui.isCompact) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium,
+            color = TvColors.TextPrimary,
+        )
+        recording.subtitle?.takeIf { it.isNotBlank() }?.let {
+            Spacer(Modifier.height(2.dp))
+            Text(it, style = MaterialTheme.typography.titleMedium, color = TvColors.TextSecondary)
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = if (ui.isNarrow) Modifier.horizontalScroll(metaScroll) else Modifier,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            recording.episodeLabel()?.let { Tag(it, color = TvColors.Primary) }
+            Text(
+                "${recording.durationMs().let { d -> (0L).durationLabel(d) }}${recording.owner?.let { " · ${it.name}" } ?: ""}",
+                style = MaterialTheme.typography.labelMedium,
+                color = TvColors.TextMuted,
+            )
+            recording.progress?.let { p ->
+                if (p.completed) {
+                    Tag("Watched", color = TvColors.TextSecondary)
+                } else if (p.positionMs > 5000) {
+                    Tag("Resume at ${p.positionMs.positionLabel()}", color = TvColors.PrimaryBright)
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        recording.description?.takeIf { it.isNotBlank() }?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.bodyMedium,
+                color = TvColors.TextSecondary,
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun RecordingDetailActions(
+    recording: RecordingDto,
+    busy: Boolean,
+    narrow: Boolean,
+    includeClose: Boolean,
+    firstFocus: FocusRequester,
+    onPlay: (Boolean) -> Unit,
+    onExtend: (Int) -> Unit,
+    onStop: () -> Unit,
+    onComskip: () -> Unit,
+    onDelete: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val fullModifier = if (narrow) Modifier.fillMaxWidth() else Modifier
+    val resume = recording.resumePositionMs()
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        var focusGiven = false
+        fun focus(): FocusRequester? {
+            if (!focusGiven) {
+                focusGiven = true
+                return firstFocus
+            }
+            return null
+        }
+        if (recording.playable) {
+            val primaryLabel = when {
+                recording.isInProgress -> "Watch from the beginning"
+                resume != null -> "Resume from ${resume.positionLabel()}"
+                recording.progress?.completed == true -> "Play again"
+                else -> "Play recording"
+            }
+            TvButton(
+                text = primaryLabel,
+                onClick = { onPlay(false) },
+                icon = Icons.Rounded.PlayArrow,
+                enabled = !busy,
+                focusRequester = focus(),
+                modifier = fullModifier,
+            )
+            if (!recording.isInProgress && (resume != null || recording.progress?.completed == true)) {
+                TvButton(
+                    text = "Play from beginning",
+                    onClick = { onPlay(true) },
+                    icon = Icons.Rounded.Refresh,
+                    style = TvButtonStyle.Secondary,
+                    enabled = !busy,
+                    modifier = fullModifier,
+                )
+            }
+        }
+        if (recording.isInProgress && recording.canManage) {
+            if (narrow) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TvButton(
+                        "+15 minutes",
+                        { onExtend(15) },
+                        style = TvButtonStyle.Secondary,
+                        enabled = !busy,
+                        focusRequester = if (!recording.playable) focus() else null,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    TvButton("+30 minutes", { onExtend(30) }, style = TvButtonStyle.Secondary, enabled = !busy, modifier = Modifier.fillMaxWidth())
+                    TvButton("Stop recording", onStop, style = TvButtonStyle.Danger, enabled = !busy, modifier = Modifier.fillMaxWidth())
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TvButton(
+                        "+15 minutes",
+                        { onExtend(15) },
+                        style = TvButtonStyle.Secondary,
+                        enabled = !busy,
+                        focusRequester = if (!recording.playable) focus() else null,
+                    )
+                    TvButton("+30 minutes", { onExtend(30) }, style = TvButtonStyle.Secondary, enabled = !busy)
+                    TvButton("Stop recording", onStop, style = TvButtonStyle.Danger, enabled = !busy)
+                }
+            }
+        }
+        if (!recording.isInProgress && recording.playable && recording.canManage && recording.status == "completed") {
+            TvButton(
+                "Run comskip again",
+                onComskip,
+                icon = Icons.Rounded.Refresh,
+                style = TvButtonStyle.Secondary,
+                enabled = !busy,
+                focusRequester = if (!recording.playable) focus() else null,
+                modifier = fullModifier,
+            )
+        }
+        if (recording.canManage) {
+            TvButton(
+                if (recording.isInProgress) "Stop and delete recording" else "Delete recording",
+                onDelete,
+                icon = Icons.Rounded.Delete,
+                style = TvButtonStyle.Danger,
+                enabled = !busy,
+                modifier = fullModifier,
+            )
+        } else {
+            Text(
+                "Only ${recording.owner?.name ?: "the owner"} or an admin can change or delete this recording.",
+                style = MaterialTheme.typography.bodySmall,
+                color = TvColors.TextMuted,
+            )
+        }
+        if (includeClose) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TvButton(
+                    "Close",
+                    onClose,
+                    style = TvButtonStyle.Ghost,
+                    enabled = !busy,
+                    focusRequester = if (!recording.playable) focus() else null,
+                )
+                if (busy) {
+                    Spacer(Modifier.width(14.dp))
+                    CircularProgressIndicator(color = TvColors.Primary, strokeWidth = 2.5.dp, modifier = Modifier.size(20.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun RecordingsSkeleton() {
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val ui = LocalDeviceUi.current
+    Column(modifier = Modifier.fillMaxSize().padding(horizontal = ui.horizontalPadding, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         repeat(4) {
             xyz.vember31.tv.ui.components.ShimmerBox(
                 modifier = Modifier.fillMaxWidth().height(108.dp),

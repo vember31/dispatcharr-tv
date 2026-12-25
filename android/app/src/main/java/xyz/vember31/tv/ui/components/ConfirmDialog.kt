@@ -12,8 +12,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,6 +29,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.delay
+import xyz.vember31.tv.ui.LocalDeviceUi
+import xyz.vember31.tv.ui.adaptiveSafeArea
 import xyz.vember31.tv.ui.theme.TvColors
 
 @Composable
@@ -40,6 +43,7 @@ fun TvConfirmDialog(
     danger: Boolean = true,
     confirmFocusRequester: FocusRequester? = null,
 ) {
+    val ui = LocalDeviceUi.current
     val cancelFocus = remember { FocusRequester() }
     BackHandler(onBack = onDismiss)
     LaunchedEffect(Unit) {
@@ -54,35 +58,64 @@ fun TvConfirmDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .background(TvColors.Overlay)
-                .padding(horizontal = 200.dp, vertical = 20.dp),
+                .adaptiveSafeArea()
+                .padding(horizontal = if (ui.isTv) 200.dp else if (ui.isCompact) 20.dp else 48.dp, vertical = 20.dp),
             contentAlignment = Alignment.Center,
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(26.dp))
+                    .clip(RoundedCornerShape(if (ui.isCompact) 22.dp else 26.dp))
                     .background(TvColors.Surface)
-                    .border(1.dp, TvColors.Outline, RoundedCornerShape(26.dp))
-                    .padding(horizontal = 32.dp, vertical = 28.dp),
+                    .border(1.dp, TvColors.Outline, RoundedCornerShape(if (ui.isCompact) 22.dp else 26.dp))
+                    .verticalScroll(rememberScrollState())
+                    .padding(
+                        horizontal = if (ui.isCompact) 20.dp else 32.dp,
+                        vertical = if (ui.isCompact) 22.dp else 28.dp,
+                    ),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text(title, style = MaterialTheme.typography.headlineMedium, color = TvColors.TextPrimary, textAlign = TextAlign.Center)
+                Text(
+                    title,
+                    style = if (ui.isCompact) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium,
+                    color = TvColors.TextPrimary,
+                    textAlign = TextAlign.Center,
+                )
                 Spacer(Modifier.height(12.dp))
                 Text(message, style = MaterialTheme.typography.bodyLarge, color = TvColors.TextSecondary, textAlign = TextAlign.Center)
-                Spacer(Modifier.height(24.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    TvButton(
-                        text = "Cancel",
-                        onClick = onDismiss,
-                        style = TvButtonStyle.Secondary,
-                        focusRequester = if (confirmFocusRequester == null) cancelFocus else null,
-                    )
-                    TvButton(
-                        text = confirmLabel,
-                        onClick = onConfirm,
-                        style = if (danger) TvButtonStyle.Danger else TvButtonStyle.Primary,
-                        focusRequester = confirmFocusRequester,
-                    )
+                Spacer(Modifier.height(if (ui.isCompact) 18.dp else 24.dp))
+                if (ui.isNarrow) {
+                    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TvButton(
+                            text = confirmLabel,
+                            onClick = onConfirm,
+                            style = if (danger) TvButtonStyle.Danger else TvButtonStyle.Primary,
+                            focusRequester = confirmFocusRequester,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        TvButton(
+                            text = "Cancel",
+                            onClick = onDismiss,
+                            style = TvButtonStyle.Secondary,
+                            focusRequester = if (confirmFocusRequester == null) cancelFocus else null,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        TvButton(
+                            text = "Cancel",
+                            onClick = onDismiss,
+                            style = TvButtonStyle.Secondary,
+                            focusRequester = if (confirmFocusRequester == null) cancelFocus else null,
+                        )
+                        TvButton(
+                            text = confirmLabel,
+                            onClick = onConfirm,
+                            style = if (danger) TvButtonStyle.Danger else TvButtonStyle.Primary,
+                            focusRequester = confirmFocusRequester,
+                        )
+                    }
                 }
             }
         }

@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +30,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Clear
@@ -38,7 +41,10 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -53,7 +59,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -77,6 +85,8 @@ import xyz.vember31.tv.data.nowMs
 import xyz.vember31.tv.data.startMs
 import xyz.vember31.tv.data.timeRange
 import xyz.vember31.tv.data.userMessage
+import xyz.vember31.tv.ui.LocalDeviceUi
+import xyz.vember31.tv.ui.adaptiveSafeArea
 import xyz.vember31.tv.ui.components.EmptyState
 import xyz.vember31.tv.ui.components.ErrorState
 import xyz.vember31.tv.ui.components.FocusableCard
@@ -97,6 +107,8 @@ fun SearchScreen(
     onOpenLive: (Int) -> Unit,
     onOpenDetail: (Int) -> Unit,
 ) {
+    val ui = LocalDeviceUi.current
+    val keyboard = LocalSoftwareKeyboardController.current
     val state by vm.state.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf(false) }
     var toast by remember { mutableStateOf<String?>(null) }
@@ -169,42 +181,94 @@ fun SearchScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            Column(modifier = Modifier.padding(start = 32.dp, end = 32.dp, top = 16.dp)) {
-                Text("Search", style = MaterialTheme.typography.headlineLarge, color = TvColors.TextPrimary)
+            Column(modifier = Modifier.padding(start = ui.horizontalPadding, end = ui.horizontalPadding, top = ui.topPadding)) {
+                Text(
+                    "Search",
+                    style = if (ui.isCompact) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineLarge,
+                    color = TvColors.TextPrimary,
+                )
                 Text(
                     "Live channels, the 7-day guide and your recordings",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TvColors.TextSecondary,
                 )
-                Spacer(Modifier.height(16.dp))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    TvButton(
-                        text = if (state.query.isBlank()) "Type to search" else "Edit “${state.query.take(28)}”",
-                        onClick = { editing = true },
-                        icon = Icons.Rounded.Search,
-                        focusRequester = searchFocus,
-                    )
-                    TvButton(
-                        text = "Voice search",
-                        onClick = { launchVoice() },
-                        icon = Icons.Rounded.Mic,
-                        style = TvButtonStyle.Secondary,
-                    )
-                    if (state.query.isNotBlank()) {
+                Spacer(Modifier.height(if (ui.isCompact) 12.dp else 16.dp))
+                if (ui.isTv) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         TvButton(
-                            text = "Clear",
-                            onClick = { vm.clear() },
-                            icon = Icons.Rounded.Clear,
-                            style = TvButtonStyle.Ghost,
+                            text = if (state.query.isBlank()) "Type to search" else "Edit “${state.query.take(28)}”",
+                            onClick = { editing = true },
+                            icon = Icons.Rounded.Search,
+                            focusRequester = searchFocus,
                         )
+                        TvButton(
+                            text = "Voice search",
+                            onClick = { launchVoice() },
+                            icon = Icons.Rounded.Mic,
+                            style = TvButtonStyle.Secondary,
+                        )
+                        if (state.query.isNotBlank()) {
+                            TvButton(
+                                text = "Clear",
+                                onClick = { vm.clear() },
+                                icon = Icons.Rounded.Clear,
+                                style = TvButtonStyle.Ghost,
+                            )
+                        }
                     }
+                } else {
+                    OutlinedTextField(
+                        value = state.query,
+                        onValueChange = { vm.onQueryChange(it) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        placeholder = { Text("Search channels, programmes, recordings", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        trailingIcon = if (state.query.isNotBlank()) {
+                            {
+                                IconButton(onClick = { vm.clear() }) {
+                                    Icon(Icons.Rounded.Clear, contentDescription = "Clear search")
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                        shape = RoundedCornerShape(16.dp),
+                        textStyle = MaterialTheme.typography.bodyLarge,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(
+                            onSearch = {
+                                keyboard?.hide()
+                                vm.submit(state.query)
+                            },
+                        ),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = TvColors.Primary,
+                            unfocusedBorderColor = TvColors.Outline,
+                            cursorColor = TvColors.Primary,
+                            focusedTextColor = TvColors.TextPrimary,
+                            unfocusedTextColor = TvColors.TextPrimary,
+                            focusedContainerColor = TvColors.Surface,
+                            unfocusedContainerColor = TvColors.Surface,
+                            focusedPlaceholderColor = TvColors.TextMuted,
+                            unfocusedPlaceholderColor = TvColors.TextMuted,
+                            focusedLeadingIconColor = TvColors.PrimaryBright,
+                            unfocusedLeadingIconColor = TvColors.TextMuted,
+                            focusedTrailingIconColor = TvColors.TextSecondary,
+                            unfocusedTrailingIconColor = TvColors.TextSecondary,
+                        ),
+                    )
                 }
             }
             Spacer(Modifier.height(8.dp))
             when {
                 state.query.isBlank() -> EmptyState(
                     title = "What do you want to watch?",
-                    message = "Search live channels, programmes in the guide, and your DVR recordings.\nUse the mic on your remote or type with the on-screen keyboard.",
+                    message = if (ui.isTv) {
+                        "Search live channels, programmes in the guide, and your DVR recordings.\nUse the mic on your remote or type with the on-screen keyboard."
+                    } else {
+                        "Search live channels, programmes in the guide, and your DVR recordings.\nType above to start searching."
+                    },
                     icon = Icons.Rounded.Search,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -226,9 +290,9 @@ fun SearchScreen(
                     loading = state.loading,
                     now = now,
                     resultsFocus = resultsFocus,
-                    onOpenLive = onOpenLive,
-                    onOpenDetail = onOpenDetail,
-                    onProgramClick = { selectedProgram = it },
+                    onOpenLive = { keyboard?.hide(); onOpenLive(it) },
+                    onOpenDetail = { keyboard?.hide(); onOpenDetail(it) },
+                    onProgramClick = { keyboard?.hide(); selectedProgram = it },
                 )
             }
         }
@@ -311,10 +375,16 @@ private fun SearchResults(
         )
         return
     }
+    val ui = LocalDeviceUi.current
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 32.dp, end = 32.dp, top = 4.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
+        contentPadding = PaddingValues(
+            start = ui.horizontalPadding,
+            end = ui.horizontalPadding,
+            top = 4.dp,
+            bottom = if (ui.isCompact) 20.dp else 28.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(if (ui.isCompact) 14.dp else 20.dp),
     ) {
         if (loading) {
             item(key = "searching") {
@@ -391,15 +461,16 @@ private fun SearchProgramCard(
 ) {
     val p = program.toProgramDto()
     val airing = p.isAiringAt(now)
+    val compact = LocalDeviceUi.current.isCompact
     FocusableCard(
         onClick = onClick,
-        modifier = Modifier.width(330.dp).height(164.dp),
+        modifier = Modifier.width(if (compact) 284.dp else 330.dp).height(if (compact) 150.dp else 164.dp),
         shape = RoundedCornerShape(20.dp),
         focusedScale = 1.055f,
         background = TvColors.Surface,
         borderColor = TvColors.OutlineSoft,
         focusRequester = focusRequester,
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(if (compact) 13.dp else 16.dp),
     ) { _ ->
         Column(modifier = Modifier.fillMaxSize()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -499,20 +570,36 @@ private fun SearchProgramDialog(
         firstFocus.focusWhenReady()
     }
 
+    val ui = LocalDeviceUi.current
+    val btnModifier = if (ui.isNarrow) Modifier.fillMaxWidth() else Modifier
     Dialog(onDismissRequest = { if (!busy) onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(
-            modifier = Modifier.fillMaxSize().background(TvColors.Overlay).padding(horizontal = 96.dp, vertical = 20.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .background(TvColors.Overlay)
+                .adaptiveSafeArea()
+                .padding(
+                    horizontal = when {
+                        ui.isTv -> 96.dp
+                        ui.isNarrow -> 12.dp
+                        else -> 32.dp
+                    },
+                    vertical = if (ui.isTv) 20.dp else 12.dp,
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 500.dp)
-                    .clip(RoundedCornerShape(26.dp))
+                    .clip(RoundedCornerShape(if (ui.isCompact) 22.dp else 26.dp))
                     .background(TvColors.Surface)
-                    .border(1.dp, TvColors.Outline, RoundedCornerShape(26.dp))
+                    .border(1.dp, TvColors.Outline, RoundedCornerShape(if (ui.isCompact) 22.dp else 26.dp))
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 26.dp, vertical = 20.dp),
+                    .padding(
+                        horizontal = if (ui.isCompact) 18.dp else 26.dp,
+                        vertical = if (ui.isCompact) 16.dp else 20.dp,
+                    ),
             ) {
                 Text(
                     program.channels.firstOrNull()?.let { "CH ${it.number.ifBlank { "—" }} · ${it.name}" }
@@ -527,9 +614,17 @@ private fun SearchProgramDialog(
                     color = TvColors.TextSecondary,
                 )
                 Spacer(Modifier.height(8.dp))
-                Text(program.title.ifBlank { "Untitled" }, style = MaterialTheme.typography.headlineMedium, color = TvColors.TextPrimary)
+                Text(
+                    program.title.ifBlank { "Untitled" },
+                    style = if (ui.isCompact) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium,
+                    color = TvColors.TextPrimary,
+                )
                 Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     if (airing) Tag("ON NOW", color = TvColors.Live)
                     if (p.isNew) Tag("NEW", color = TvColors.Success)
                     recording?.let {
@@ -552,7 +647,7 @@ private fun SearchProgramDialog(
                         return null
                     }
                     if (airing && channelId != null) {
-                        TvButton("Watch live", { onWatch(channelId) }, icon = Icons.Rounded.Search, enabled = !busy, focusRequester = focus())
+                        TvButton("Watch live", { onWatch(channelId) }, icon = Icons.Rounded.Search, enabled = !busy, focusRequester = focus(), modifier = btnModifier)
                     }
                     if (future && recording == null && channelId != null) {
                         TvButton(
@@ -562,20 +657,21 @@ private fun SearchProgramDialog(
                             style = TvButtonStyle.Secondary,
                             enabled = !busy,
                             focusRequester = focus(),
+                            modifier = btnModifier,
                         )
                     }
                     if (rule == null && future && program.title.isNotBlank()) {
-                        TvButton("Record new episodes", { perform("Series rule saved") { recordSeries("new") } }, icon = Icons.Rounded.Star, style = TvButtonStyle.Secondary, enabled = !busy, focusRequester = focus())
-                        TvButton("Record all episodes", { perform("Series rule saved") { recordSeries("all") } }, icon = Icons.Rounded.Star, style = TvButtonStyle.Secondary, enabled = !busy, focusRequester = focus())
+                        TvButton("Record new episodes", { perform("Series rule saved") { recordSeries("new") } }, icon = Icons.Rounded.Star, style = TvButtonStyle.Secondary, enabled = !busy, focusRequester = focus(), modifier = btnModifier)
+                        TvButton("Record all episodes", { perform("Series rule saved") { recordSeries("all") } }, icon = Icons.Rounded.Star, style = TvButtonStyle.Secondary, enabled = !busy, focusRequester = focus(), modifier = btnModifier)
                     }
                     if (rule != null && rule.canManage) {
                         if (rule.mode != "new") {
-                            TvButton("Change series rule to new episodes", { perform("Series rule updated") { recordSeries("new") } }, style = TvButtonStyle.Secondary, enabled = !busy)
+                            TvButton("Change series rule to new episodes", { perform("Series rule updated") { recordSeries("new") } }, style = TvButtonStyle.Secondary, enabled = !busy, modifier = btnModifier)
                         }
                         if (rule.mode != "all") {
-                            TvButton("Change series rule to all episodes", { perform("Series rule updated") { recordSeries("all") } }, style = TvButtonStyle.Secondary, enabled = !busy)
+                            TvButton("Change series rule to all episodes", { perform("Series rule updated") { recordSeries("all") } }, style = TvButtonStyle.Secondary, enabled = !busy, modifier = btnModifier)
                         }
-                        TvButton("Remove series rule", { perform("Series rule removed") { deleteSeriesRule(rule.key) } }, style = TvButtonStyle.Danger, enabled = !busy)
+                        TvButton("Remove series rule", { perform("Series rule removed") { deleteSeriesRule(rule.key) } }, style = TvButtonStyle.Danger, enabled = !busy, modifier = btnModifier)
                     }
                     if (recording != null && recording.canManage) {
                         TvButton(
@@ -583,6 +679,7 @@ private fun SearchProgramDialog(
                             { perform("Recording removed") { deleteRecording(recording.id) } },
                             style = TvButtonStyle.Danger,
                             enabled = !busy,
+                            modifier = btnModifier,
                         )
                     }
                     if (error != null) Text(error!!, style = MaterialTheme.typography.bodyMedium, color = TvColors.Live)

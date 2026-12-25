@@ -2,6 +2,7 @@ package xyz.vember31.tv.ui.screens
 
 import xyz.vember31.tv.ui.components.focusWhenReady
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -55,6 +57,7 @@ import xyz.vember31.tv.data.nowMs
 import xyz.vember31.tv.data.progressAt
 import xyz.vember31.tv.data.resumePositionMs
 import xyz.vember31.tv.data.toInstant
+import xyz.vember31.tv.ui.LocalDeviceUi
 import xyz.vember31.tv.ui.components.EmptyState
 import xyz.vember31.tv.ui.components.ErrorState
 import xyz.vember31.tv.ui.components.LiveChannelCard
@@ -140,6 +143,7 @@ fun HomeScreen(
 
 @Composable
 private fun HomeHeader(profile: StoredProfile, now: Long) {
+    val ui = LocalDeviceUi.current
     val hour = now.toInstant().atZone(ZoneId.systemDefault()).hour
     val greeting = when {
         hour < 12 -> "Good morning"
@@ -150,15 +154,28 @@ private fun HomeHeader(profile: StoredProfile, now: Long) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 32.dp, end = 32.dp, top = 16.dp, bottom = 8.dp),
+            .padding(start = ui.horizontalPadding, end = ui.horizontalPadding, top = ui.topPadding, bottom = 8.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text("Home", style = MaterialTheme.typography.headlineLarge, color = TvColors.TextPrimary)
+            Text(
+                "Home",
+                style = if (ui.isCompact) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineLarge,
+                color = TvColors.TextPrimary,
+            )
             Spacer(Modifier.height(2.dp))
-            Text("$greeting, ${profile.displayName}", style = MaterialTheme.typography.bodyLarge, color = TvColors.TextSecondary)
+            Text(
+                "$greeting, ${profile.displayName}",
+                style = if (ui.isCompact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
+                color = TvColors.TextSecondary,
+            )
         }
-        Text(dateLabel, style = MaterialTheme.typography.labelMedium, color = TvColors.TextMuted)
+        Text(
+            dateLabel,
+            style = if (ui.isCompact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
+            color = TvColors.TextMuted,
+            maxLines = 1,
+        )
     }
 }
 
@@ -174,6 +191,9 @@ private fun HomeContent(
     onOpenRecordingDetail: (Int) -> Unit,
     onOpenGuide: () -> Unit,
 ) {
+    val ui = LocalDeviceUi.current
+    val hPad = ui.horizontalPadding
+    val shelfGap = if (ui.isCompact) 12.dp else 22.dp
     val firstShelf = when {
         data.continueWatching.isNotEmpty() -> "continue"
         data.live.isNotEmpty() -> "live"
@@ -183,19 +203,19 @@ private fun HomeContent(
     }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 32.dp, end = 32.dp, top = 4.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = PaddingValues(start = hPad, end = hPad, top = 4.dp, bottom = if (ui.isCompact) 20.dp else 28.dp),
+        verticalArrangement = Arrangement.spacedBy(if (ui.isCompact) 12.dp else 16.dp),
     ) {
         if (hero != null) {
             item(key = "hero") {
-                HeroBanner(hero, now)
+                HeroBanner(hero, now, onClick = { onOpenLive(hero.id) })
             }
         }
         if (data.continueWatching.isNotEmpty()) {
             item(key = "continue") {
                 HomeShelf(title = "Continue watching", subtitle = "Pick up where you left off") {
                     LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(22.dp),
+                        horizontalArrangement = Arrangement.spacedBy(shelfGap),
                         contentPadding = PaddingValues(vertical = 8.dp),
                     ) {
                         itemsIndexed(data.continueWatching, key = { _, r -> "cw-${r.id}" }) { index, rec ->
@@ -214,10 +234,10 @@ private fun HomeContent(
             item(key = "live") {
                 HomeShelf(
                     title = "Live TV",
-                    subtitle = "Favourites first · press OK on a channel to watch",
+                    subtitle = if (ui.isTv) "Favourites first · press OK on a channel to watch" else "Favourites first · tap a channel to watch",
                 ) {
                     LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (ui.isCompact) 12.dp else 18.dp),
                         contentPadding = PaddingValues(vertical = 8.dp),
                     ) {
                         itemsIndexed(data.live, key = { _, c -> "live-${c.id}" }) { index, channel ->
@@ -237,7 +257,7 @@ private fun HomeContent(
             item(key = "upcoming") {
                 HomeShelf(title = "Coming up", subtitle = "Scheduled to record") {
                     LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(22.dp),
+                        horizontalArrangement = Arrangement.spacedBy(shelfGap),
                         contentPadding = PaddingValues(vertical = 8.dp),
                     ) {
                         itemsIndexed(data.upcoming, key = { _, r -> "up-${r.id}" }) { index, rec ->
@@ -256,7 +276,7 @@ private fun HomeContent(
             item(key = "recent") {
                 HomeShelf(title = "Recently recorded", subtitle = "From your shared DVR library") {
                     LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(22.dp),
+                        horizontalArrangement = Arrangement.spacedBy(shelfGap),
                         contentPadding = PaddingValues(vertical = 8.dp),
                     ) {
                         itemsIndexed(data.recent, key = { _, r -> "recent-${r.id}" }) { index, rec ->
@@ -277,7 +297,7 @@ private fun HomeContent(
                     title = "Nothing here yet",
                     message = "Browse the TV guide to find something to watch or record.",
                     icon = Icons.Rounded.LiveTv,
-                    modifier = Modifier.fillMaxWidth().height(320.dp),
+                    modifier = Modifier.fillMaxWidth().height(if (ui.isCompact) 220.dp else 320.dp),
                 )
             }
         }
@@ -298,18 +318,22 @@ private fun HomeShelf(
 }
 
 @Composable
-private fun HeroBanner(channel: ChannelDto, now: Long) {
+private fun HeroBanner(channel: ChannelDto, now: Long, onClick: () -> Unit = {}) {
+    val ui = LocalDeviceUi.current
     val accent = TvColors.AccentPalette[(channel.name.hashCode().let { if (it < 0) -it else it }) % TvColors.AccentPalette.size]
     val program = channel.now
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(214.dp)
+            .height(if (ui.isCompact) 196.dp else 214.dp)
             .clip(RoundedCornerShape(24.dp))
             .background(
                 Brush.linearGradient(
                     listOf(accent.copy(alpha = 0.42f), Color(0xFF111B30), TvColors.Surface),
                 ),
+            )
+            .then(
+                if (ui.isTouch) Modifier.pointerInput(channel.id) { detectTapGestures(onTap = { onClick() }) } else Modifier
             ),
     ) {
         Box(
@@ -322,7 +346,7 @@ private fun HeroBanner(channel: ChannelDto, now: Long) {
                 ),
         )
         Row(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 26.dp, vertical = 18.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = if (ui.isCompact) 16.dp else 26.dp, vertical = if (ui.isCompact) 14.dp else 18.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
@@ -331,18 +355,19 @@ private fun HeroBanner(channel: ChannelDto, now: Long) {
                     Spacer(Modifier.width(10.dp))
                     Text(
                         "CH ${channel.number.ifBlank { "—" }} · ${channel.name}",
-                        style = MaterialTheme.typography.labelLarge,
+                        style = if (ui.isCompact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
                         color = TvColors.TextSecondary,
-                        letterSpacing = 1.sp,
+                        letterSpacing = if (ui.isCompact) 0.sp else 1.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
                 }
                 Spacer(Modifier.height(6.dp))
                 if (program != null) {
                     Text(
                         program.title,
-                        style = MaterialTheme.typography.headlineLarge,
+                        style = if (ui.isCompact) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineLarge,
                         color = TvColors.TextPrimary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -372,14 +397,16 @@ private fun HeroBanner(channel: ChannelDto, now: Long) {
                         color = accent,
                     )
                     Spacer(Modifier.height(8.dp))
-                    program.description?.takeIf { it.isNotBlank() }?.let {
-                        Text(
-                            it,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TvColors.TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    if (!ui.isCompact) {
+                        program.description?.takeIf { it.isNotBlank() }?.let {
+                            Text(
+                                it,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TvColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                     channel.next?.let { nxt ->
                         Spacer(Modifier.height(4.dp))
@@ -397,11 +424,11 @@ private fun HeroBanner(channel: ChannelDto, now: Long) {
                     Text("Live channel · no guide data available", style = MaterialTheme.typography.bodyMedium, color = TvColors.TextSecondary)
                 }
             }
-            Spacer(Modifier.width(22.dp))
+            Spacer(Modifier.width(if (ui.isCompact) 12.dp else 22.dp))
             Box(
                 modifier = Modifier
-                    .size(124.dp)
-                    .clip(RoundedCornerShape(22.dp))
+                    .size(if (ui.isCompact) 68.dp else 124.dp)
+                    .clip(RoundedCornerShape(if (ui.isCompact) 16.dp else 22.dp))
                     .background(Color.White.copy(alpha = 0.08f)),
                 contentAlignment = Alignment.Center,
             ) {
@@ -409,8 +436,8 @@ private fun HeroBanner(channel: ChannelDto, now: Long) {
                     url = channel.logoUrl,
                     name = channel.name,
                     modifier = Modifier.fillMaxSize(),
-                    shape = RoundedCornerShape(22.dp),
-                    padding = 16.dp,
+                    shape = RoundedCornerShape(if (ui.isCompact) 16.dp else 22.dp),
+                    padding = if (ui.isCompact) 8.dp else 16.dp,
                 )
             }
         }
@@ -419,21 +446,22 @@ private fun HeroBanner(channel: ChannelDto, now: Long) {
 
 @Composable
 private fun HomeSkeleton() {
+    val ui = LocalDeviceUi.current
     Column(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(22.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = ui.horizontalPadding, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(if (ui.isCompact) 14.dp else 22.dp),
     ) {
-        ShimmerBox(modifier = Modifier.fillMaxWidth().height(214.dp), shape = RoundedCornerShape(24.dp))
-        ShimmerBox(modifier = Modifier.width(220.dp).height(26.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-            repeat(4) {
-                ShimmerBox(modifier = Modifier.width(204.dp).height(200.dp), shape = RoundedCornerShape(20.dp))
+        ShimmerBox(modifier = Modifier.fillMaxWidth().height(if (ui.isCompact) 196.dp else 214.dp), shape = RoundedCornerShape(24.dp))
+        ShimmerBox(modifier = Modifier.width(if (ui.isCompact) 150.dp else 220.dp).height(26.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(if (ui.isCompact) 12.dp else 18.dp)) {
+            repeat(if (ui.isCompact) 3 else 4) {
+                ShimmerBox(modifier = Modifier.width(if (ui.isCompact) 164.dp else 204.dp).height(if (ui.isCompact) 176.dp else 200.dp), shape = RoundedCornerShape(20.dp))
             }
         }
-        ShimmerBox(modifier = Modifier.width(260.dp).height(26.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+        ShimmerBox(modifier = Modifier.width(if (ui.isCompact) 180.dp else 260.dp).height(26.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(if (ui.isCompact) 12.dp else 22.dp)) {
             repeat(3) {
-                ShimmerBox(modifier = Modifier.width(286.dp).height(214.dp), shape = RoundedCornerShape(20.dp))
+                ShimmerBox(modifier = Modifier.width(if (ui.isCompact) 236.dp else 286.dp).height(if (ui.isCompact) 170.dp else 214.dp), shape = RoundedCornerShape(20.dp))
             }
         }
     }

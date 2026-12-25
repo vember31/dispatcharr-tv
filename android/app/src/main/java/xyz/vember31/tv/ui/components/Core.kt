@@ -58,7 +58,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import xyz.vember31.tv.ui.LocalDeviceUi
 import xyz.vember31.tv.ui.theme.TvColors
 
 /**
@@ -84,29 +86,31 @@ fun FocusableCard(
     onUnfocused: (() -> Unit)? = null,
     content: @Composable BoxScope.(focused: Boolean) -> Unit,
 ) {
+    val isTv = LocalDeviceUi.current.isTv
     var focused by remember { mutableStateOf(false) }
+    val visualFocused = focused && enabled && isTv
     val scale by animateFloatAsState(
-        targetValue = if (focused && enabled) focusedScale else 1f,
+        targetValue = if (visualFocused) focusedScale else 1f,
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
         label = "focusScale",
     )
     val elevation by animateDpAsState(
-        targetValue = if (focused && enabled) 14.dp else 0.dp,
+        targetValue = if (visualFocused) 14.dp else 0.dp,
         animationSpec = spring(stiffness = 500f),
         label = "focusElevation",
     )
     val ring by animateColorAsState(
-        targetValue = if (focused && enabled) focusRingColor else borderColor,
+        targetValue = if (visualFocused) focusRingColor else borderColor,
         label = "focusRing",
     )
     val borderW by animateDpAsState(
-        targetValue = if (focused && enabled) 2.5.dp else borderWidth,
+        targetValue = if (visualFocused) 2.5.dp else borderWidth,
         label = "focusBorder",
     )
 
     Box(
         modifier = modifier
-            .zIndex(if (focused) 2f else 0f)
+            .zIndex(if (visualFocused) 2f else 0f)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -140,8 +144,9 @@ fun FocusableCard(
                 } else Modifier
             )
             .padding(contentPadding),
+        contentAlignment = Alignment.Center,
     ) {
-        content(focused)
+        content(visualFocused)
     }
 }
 
@@ -164,6 +169,9 @@ fun TvButton(
         TvButtonStyle.Ghost -> Color.Transparent
         TvButtonStyle.Danger -> TvColors.Live.copy(alpha = 0.92f)
     }
+    val ui = LocalDeviceUi.current
+    val hPad = if (ui.isTv) 22.dp else if (ui.isCompact) 16.dp else 20.dp
+    val vPad = if (ui.isTv) 14.dp else 12.dp
     FocusableCard(
         onClick = onClick,
         enabled = enabled,
@@ -175,7 +183,7 @@ fun TvButton(
         focusRingColor = if (style == TvButtonStyle.Primary) Color.White else TvColors.PrimaryBright,
         focusRequester = focusRequester,
         onFocused = onFocused,
-        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 14.dp),
+        contentPadding = PaddingValues(horizontal = hPad, vertical = vPad),
     ) { focused ->
         val contentColor = when {
             !enabled -> TvColors.TextMuted
@@ -185,13 +193,13 @@ fun TvButton(
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
             if (icon != null) {
-                Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(22.dp))
-                Spacer(Modifier.width(10.dp))
+                Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(if (ui.isCompact) 20.dp else 22.dp))
+                Spacer(Modifier.width(if (ui.isCompact) 8.dp else 10.dp))
             }
             Text(
                 text = text,
                 color = contentColor,
-                style = MaterialTheme.typography.labelLarge,
+                style = if (ui.isCompact) MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp, lineHeight = 20.sp) else MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
             )

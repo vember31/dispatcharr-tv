@@ -7,7 +7,7 @@ These are the pieces that need to exist in the [home-ops](https://github.com/vem
 | Path (home-ops) | What it does |
 | --- | --- |
 | `kubernetes/apps/media/tv/` | Flux Kustomization + HelmRelease for `tv-bff` (2 replicas, internal service, public DNS-only ingress `tv.${SECRET_DOMAIN}`) |
-| `kubernetes/apps/security/pocket-id-operator/groups/tv-users.yaml` | Pocket ID group of household viewers allowed to use the TV app |
+| `kubernetes/apps/security/pocket-id-operator/groups/tv-users.yaml` | Pocket ID group of household viewers allowed to use the Android TV / mobile app |
 | `kubernetes/apps/media/dispatcharr/app/helmrelease.yaml` | Mounts `nfs-omv-media-recordings` at `/data/recordings` so DVR files land on the shared media share |
 | `kubernetes/apps/networking/blocky/app/config/config.yml` | `tv.${SECRET_DOMAIN}: ${TRAEFIK_IP}` so LAN/VPN clients reach the BFF without hairpinning through the WAN |
 | `kubernetes/apps/networking/traefik/middlewares/external-direct-api.yaml` | CrowdSec bouncer/AppSec without HTML error-pages, so JSON API errors survive |
@@ -36,7 +36,7 @@ The existing `dispatcharr` API token belongs to an admin account (`duke`), which
 
 `tv-users` group (same members as `silo-users`, or adjust as needed) plus the `tv-android` public OIDC client live in the manifests:
 
-- `isPublic: true` — the Android TV app cannot keep a client secret.
+- `isPublic: true` — the Android TV / mobile app cannot keep a client secret.
 - `deviceCodeEnabled: true`, `skipConsent: false` — OAuth 2.0 Device Authorization Grant with a confirmation screen on the phone.
 - `accessTokenDurationMinutes: 60`, `refreshTokenDurationMinutes: 43200` — refresh tokens last 30 days of inactivity and rotate on every use.
 - `allowedUserGroups: [tv-users]` — only that group can approve a sign-in.
@@ -72,7 +72,7 @@ The existing `dispatcharr` API token belongs to an admin account (`duke`), which
 
 4. Ensure Dispatcharr's Network Access policy allows pod traffic (`10.42.0.0/16`) for the API and `STREAMS` / `M3U_EPG` endpoints if you have restricted them from "all networks".
 
-5. Remove the Dispatcharr HDHomeRun tuner and Plex DVR schedules from Plex once the TV app is working, so both don't record or consume provider connections.
+5. Remove the Dispatcharr HDHomeRun tuner and Plex DVR schedules from Plex once the Android TV / mobile app is working, so both don't record or consume provider connections.
 
 ## 4. Blocky and DNS
 

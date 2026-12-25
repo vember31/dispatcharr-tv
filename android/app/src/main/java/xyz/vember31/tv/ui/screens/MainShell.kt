@@ -1,7 +1,7 @@
 package xyz.vember31.tv.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -48,6 +49,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import xyz.vember31.tv.AppViewModel
 import xyz.vember31.tv.data.StoredProfile
+import xyz.vember31.tv.ui.LocalDeviceUi
+import xyz.vember31.tv.ui.adaptiveSafeArea
 import xyz.vember31.tv.ui.components.FocusableCard
 import xyz.vember31.tv.ui.player.LivePlayerScreen
 import xyz.vember31.tv.ui.player.RecordingPlayerScreen
@@ -58,10 +61,10 @@ import xyz.vember31.tv.ui.viewmodel.HomeViewModel
 import xyz.vember31.tv.ui.viewmodel.RecordingsViewModel
 import xyz.vember31.tv.ui.viewmodel.SearchViewModel
 
-private enum class MainTab(val label: String, val icon: ImageVector) {
+private enum class MainTab(val label: String, val icon: ImageVector, val mobileLabel: String = label) {
     Home("Home", Icons.Rounded.Home),
     Guide("Guide", Icons.Rounded.LiveTv),
-    Recordings("Recordings", Icons.Rounded.VideoLibrary),
+    Recordings("Recordings", Icons.Rounded.VideoLibrary, mobileLabel = "DVR"),
     Search("Search", Icons.Rounded.Search),
     Settings("Settings", Icons.Rounded.Settings),
 }
@@ -92,6 +95,7 @@ fun MainShell(appVm: AppViewModel, onSwitchProfile: () -> Unit, onSignOut: () ->
     var detailId by remember { mutableStateOf<Int?>(null) }
     var player by remember { mutableStateOf<PlayerRequest?>(null) }
     var focusSignal by remember { mutableIntStateOf(0) }
+    val ui = LocalDeviceUi.current
 
     fun switchTab(target: MainTab) {
         if (target != tab) {
@@ -101,6 +105,10 @@ fun MainShell(appVm: AppViewModel, onSwitchProfile: () -> Unit, onSignOut: () ->
     }
 
     val saveableStateHolder = rememberSaveableStateHolder()
+
+    BackHandler(enabled = ui.isTouch && player == null && detailId == null && tab != MainTab.Home) {
+        switchTab(MainTab.Home)
+    }
 
     Box(modifier = Modifier.fillMaxSize().background(TvColors.BackgroundGradient)) {
         val currentPlayer = player
@@ -145,51 +153,150 @@ fun MainShell(appVm: AppViewModel, onSwitchProfile: () -> Unit, onSignOut: () ->
                 },
             )
             else -> saveableStateHolder.SaveableStateProvider("main") {
-                Row(modifier = Modifier.fillMaxSize()) {
-                    NavRail(
-                        selected = tab,
+                val content: @Composable () -> Unit = {
+                    MainTabContent(
+                        tab = tab,
+                        appVm = appVm,
                         profile = active,
-                        onSelect = ::switchTab,
-                        onProfileClick = onSwitchProfile,
+                        focusSignal = focusSignal,
+                        homeVm = homeVm,
+                        guideVm = guideVm,
+                        recordingsVm = recordingsVm,
+                        searchVm = searchVm,
+                        onOpenLive = { player = PlayerRequest.Live(it) },
+                        onOpenRecording = { id -> player = PlayerRequest.Recording(id, false) },
+                        onOpenRecordingDetail = { detailId = it },
+                        onOpenGuide = { switchTab(MainTab.Guide) },
+                        onOpenDetail = { detailId = it },
+                        onSwitchProfile = onSwitchProfile,
+                        onSignOut = onSignOut,
                     )
-                    Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                        when (tab) {
-                            MainTab.Home -> HomeScreen(
-                                vm = homeVm,
-                                profile = active,
-                                focusSignal = focusSignal,
-                                onOpenLive = { player = PlayerRequest.Live(it) },
-                                onOpenRecording = { id -> player = PlayerRequest.Recording(id, false) },
-                                onOpenRecordingDetail = { detailId = it },
-                                onOpenGuide = { switchTab(MainTab.Guide) },
-                            )
-                            MainTab.Guide -> GuideScreen(
-                                vm = guideVm,
-                                profile = active,
-                                focusSignal = focusSignal,
-                                onOpenLive = { player = PlayerRequest.Live(it) },
-                            )
-                            MainTab.Recordings -> RecordingsScreen(
-                                vm = recordingsVm,
-                                profile = active,
-                                focusSignal = focusSignal,
-                                onOpenDetail = { detailId = it },
-                            )
-                            MainTab.Search -> SearchScreen(
-                                vm = searchVm,
-                                focusSignal = focusSignal,
-                                onOpenLive = { player = PlayerRequest.Live(it) },
-                                onOpenDetail = { detailId = it },
-                            )
-                            MainTab.Settings -> SettingsScreen(
-                                appVm = appVm,
-                                profile = active,
-                                focusSignal = focusSignal,
-                                onSwitchProfile = onSwitchProfile,
-                                onSignOut = onSignOut,
-                            )
+                }
+                if (ui.isTv) {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        NavRail(
+                            selected = tab,
+                            profile = active,
+                            onSelect = ::switchTab,
+                            onProfileClick = onSwitchProfile,
+                        )
+                        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                            content()
                         }
                     }
+                } else {
+                    Column(modifier = Modifier.fillMaxSize().adaptiveSafeArea()) {
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            content()
+                        }
+                        MobileNavBar(selected = tab, onSelect = ::switchTab)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MainTabContent(
+    tab: MainTab,
+    appVm: AppViewModel,
+    profile: StoredProfile,
+    focusSignal: Int,
+    homeVm: HomeViewModel,
+    guideVm: GuideViewModel,
+    recordingsVm: RecordingsViewModel,
+    searchVm: SearchViewModel,
+    onOpenLive: (Int) -> Unit,
+    onOpenRecording: (Int) -> Unit,
+    onOpenRecordingDetail: (Int) -> Unit,
+    onOpenGuide: () -> Unit,
+    onOpenDetail: (Int) -> Unit,
+    onSwitchProfile: () -> Unit,
+    onSignOut: () -> Unit,
+) {
+    when (tab) {
+        MainTab.Home -> HomeScreen(
+            vm = homeVm,
+            profile = profile,
+            focusSignal = focusSignal,
+            onOpenLive = onOpenLive,
+            onOpenRecording = onOpenRecording,
+            onOpenRecordingDetail = onOpenRecordingDetail,
+            onOpenGuide = onOpenGuide,
+        )
+        MainTab.Guide -> GuideScreen(
+            vm = guideVm,
+            profile = profile,
+            focusSignal = focusSignal,
+            onOpenLive = onOpenLive,
+        )
+        MainTab.Recordings -> RecordingsScreen(
+            vm = recordingsVm,
+            profile = profile,
+            focusSignal = focusSignal,
+            onOpenDetail = onOpenDetail,
+        )
+        MainTab.Search -> SearchScreen(
+            vm = searchVm,
+            focusSignal = focusSignal,
+            onOpenLive = onOpenLive,
+            onOpenDetail = onOpenDetail,
+        )
+        MainTab.Settings -> SettingsScreen(
+            appVm = appVm,
+            profile = profile,
+            focusSignal = focusSignal,
+            onSwitchProfile = onSwitchProfile,
+            onSignOut = onSignOut,
+        )
+    }
+}
+
+@Composable
+private fun MobileNavBar(
+    selected: MainTab,
+    onSelect: (MainTab) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .background(Color(0xFF070B14).copy(alpha = 0.96f))
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        MainTab.entries.forEach { t ->
+            val isSelected = t == selected
+            FocusableCard(
+                onClick = { onSelect(t) },
+                modifier = Modifier.weight(1f).fillMaxHeight().padding(horizontal = 2.dp, vertical = 6.dp),
+                shape = RoundedCornerShape(14.dp),
+                focusedScale = 1f,
+                background = if (isSelected) TvColors.Primary.copy(alpha = 0.14f) else Color.Transparent,
+                borderColor = if (isSelected) TvColors.Primary.copy(alpha = 0.30f) else Color.Transparent,
+                borderWidth = if (isSelected) 1.dp else 0.dp,
+                contentPadding = PaddingValues(0.dp),
+            ) { _ ->
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        t.icon,
+                        contentDescription = t.label,
+                        tint = if (isSelected) TvColors.PrimaryBright else TvColors.TextSecondary,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        t.mobileLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
+                        color = if (isSelected) TvColors.PrimaryBright else TvColors.TextSecondary,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                    )
                 }
             }
         }

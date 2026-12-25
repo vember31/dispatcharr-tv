@@ -4,9 +4,12 @@ import xyz.vember31.tv.ui.components.focusWhenReady
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
 import android.os.Build
 import android.view.ViewGroup
 import android.view.WindowManager
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -14,6 +17,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +33,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -61,6 +67,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -80,6 +87,8 @@ import xyz.vember31.tv.data.endMs
 import xyz.vember31.tv.data.episodeLabel
 import xyz.vember31.tv.data.progressAt
 import xyz.vember31.tv.data.startMs
+import xyz.vember31.tv.ui.LocalDeviceUi
+import xyz.vember31.tv.ui.adaptiveSafeArea
 import xyz.vember31.tv.ui.components.FocusableCard
 import xyz.vember31.tv.ui.components.LogoArtwork
 import xyz.vember31.tv.ui.components.ProgressBar
@@ -99,6 +108,7 @@ fun LivePlayerScreen(
     onExit: () -> Unit,
 ) {
     val app = LocalContext.current.applicationContext as TvApplication
+    val ui = LocalDeviceUi.current
     val vm: LivePlayerViewModel = remember { LivePlayerViewModel(app, channelId) }
     DisposableEffect(Unit) {
         onDispose { vm.release() }
@@ -116,7 +126,20 @@ fun LivePlayerScreen(
     val activity = remember(view) { view.context.findActivity() }
     DisposableEffect(Unit) {
         activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        onDispose { activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+        if (!ui.isTv) {
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            val controller = activity?.let { WindowInsetsControllerCompat(it.window, it.window.decorView) }
+            controller?.hide(WindowInsetsCompat.Type.systemBars())
+            controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+        onDispose {
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (!ui.isTv) {
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                val controller = activity?.let { WindowInsetsControllerCompat(it.window, it.window.decorView) }
+                controller?.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -246,12 +269,31 @@ fun LivePlayerScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
+        if (ui.isTouch) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(state.error, overlayVisible) {
+                        detectTapGestures(onTap = {
+                            when {
+                                state.error != null -> Unit
+                                overlayVisible -> hideOverlay()
+                                else -> showOverlay()
+                            }
+                        })
+                    },
+            )
+        }
+
         // Top-left channel / programme info toast while zapping
         AnimatedVisibility(
             visible = zapToastVisible && !overlayVisible && state.error == null && channel != null,
             enter = fadeIn(),
             exit = fadeOut(),
-            modifier = Modifier.align(Alignment.TopStart).padding(start = 46.dp, top = 34.dp),
+            modifier = Modifier.align(Alignment.TopStart).adaptiveSafeArea().padding(
+                start = if (ui.isCompact) 12.dp else 46.dp,
+                top = if (ui.isCompact) 12.dp else 34.dp,
+            ),
         ) {
             if (channel != null) {
                 ChannelZapToast(channel = channel, tuning = state.tuning, message = state.message)
@@ -277,7 +319,7 @@ fun LivePlayerScreen(
                 }
             }
         } else if (state.buffering && state.error == null && !overlayVisible) {
-            Box(modifier = Modifier.align(Alignment.TopEnd).padding(28.dp)) {
+            Box(modifier = Modifier.align(Alignment.TopEnd).adaptiveSafeArea().padding(if (ui.isCompact) 12.dp else 28.dp)) {
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
@@ -320,11 +362,15 @@ fun LivePlayerScreen(
             ) {
                 Column(
                     modifier = Modifier
-                        .width(760.dp)
+                        .then(if (ui.isTv) Modifier.width(760.dp) else Modifier.fillMaxWidth().padding(horizontal = 16.dp))
                         .clip(RoundedCornerShape(28.dp))
                         .background(TvColors.Surface)
                         .border(1.dp, TvColors.Outline, RoundedCornerShape(28.dp))
-                        .padding(horizontal = 36.dp, vertical = 30.dp),
+                        .adaptiveSafeArea()
+                        .padding(
+                            horizontal = if (ui.isCompact) 20.dp else 36.dp,
+                            vertical = if (ui.isCompact) 22.dp else 30.dp,
+                        ),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Box(
@@ -351,14 +397,27 @@ fun LivePlayerScreen(
                         textAlign = TextAlign.Center,
                     )
                     Spacer(Modifier.height(22.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        TvButton(
-                            text = "Try again",
-                            onClick = { vm.retry() },
-                            icon = Icons.Rounded.Refresh,
-                            focusRequester = errorRetryFocus,
-                        )
-                        TvButton("Back", onExit, style = TvButtonStyle.Secondary)
+                    if (ui.isNarrow) {
+                        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            TvButton(
+                                text = "Try again",
+                                onClick = { vm.retry() },
+                                icon = Icons.Rounded.Refresh,
+                                focusRequester = errorRetryFocus,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            TvButton("Back", onExit, style = TvButtonStyle.Secondary, modifier = Modifier.fillMaxWidth())
+                        }
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            TvButton(
+                                text = "Try again",
+                                onClick = { vm.retry() },
+                                icon = Icons.Rounded.Refresh,
+                                focusRequester = errorRetryFocus,
+                            )
+                            TvButton("Back", onExit, style = TvButtonStyle.Secondary)
+                        }
                     }
                 }
             }
@@ -368,9 +427,10 @@ fun LivePlayerScreen(
 
 @Composable
 private fun ChannelZapToast(channel: ChannelDto, tuning: Boolean, message: String?) {
+    val ui = LocalDeviceUi.current
     Column(
         modifier = Modifier
-            .width(680.dp)
+            .then(if (ui.isTv) Modifier.width(680.dp) else Modifier.fillMaxWidth())
             .clip(RoundedCornerShape(24.dp))
             .background(
                 Brush.linearGradient(
@@ -378,17 +438,20 @@ private fun ChannelZapToast(channel: ChannelDto, tuning: Boolean, message: Strin
                 ),
             )
             .border(1.dp, TvColors.Outline, RoundedCornerShape(24.dp))
-            .padding(horizontal = 22.dp, vertical = 18.dp),
+            .padding(
+                horizontal = if (ui.isCompact) 14.dp else 22.dp,
+                vertical = if (ui.isCompact) 12.dp else 18.dp,
+            ),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             LogoArtwork(
                 url = channel.logoUrl,
                 name = channel.name,
-                modifier = Modifier.size(58.dp),
+                modifier = Modifier.size(if (ui.isCompact) 44.dp else 58.dp),
                 shape = RoundedCornerShape(14.dp),
-                padding = 6.dp,
+                padding = 5.dp,
             )
-            Spacer(Modifier.width(16.dp))
+            Spacer(Modifier.width(if (ui.isCompact) 10.dp else 16.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -408,7 +471,7 @@ private fun ChannelZapToast(channel: ChannelDto, tuning: Boolean, message: Strin
                 }
                 Text(
                     channel.name,
-                    style = MaterialTheme.typography.headlineSmall,
+                    style = if (ui.isCompact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
                     color = TvColors.TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -450,10 +513,11 @@ private fun LiveOverlay(
     onHide: () -> Unit,
     onPickChannel: (Int) -> Unit,
 ) {
+    val ui = LocalDeviceUi.current
     val now = channel.now
     val listing = state.recording
     val channelRowState = rememberLazyListState(initialFirstVisibleItemIndex = max(0, state.currentIndex - 1))
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize().adaptiveSafeArea()) {
         // Top info scrim
         Box(
             modifier = Modifier
@@ -466,17 +530,21 @@ private fun LiveOverlay(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
-                .padding(start = 46.dp, end = 46.dp, top = 30.dp),
+                .padding(
+                    start = if (ui.isCompact) 16.dp else 46.dp,
+                    end = if (ui.isCompact) 16.dp else 46.dp,
+                    top = if (ui.isCompact) 14.dp else 30.dp,
+                ),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 LogoArtwork(
                     url = channel.logoUrl,
                     name = channel.name,
-                    modifier = Modifier.size(64.dp),
+                    modifier = Modifier.size(if (ui.isCompact) 44.dp else 64.dp),
                     shape = RoundedCornerShape(16.dp),
-                    padding = 6.dp,
+                    padding = 5.dp,
                 )
-                Spacer(Modifier.width(16.dp))
+                Spacer(Modifier.width(if (ui.isCompact) 10.dp else 16.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
@@ -495,7 +563,7 @@ private fun LiveOverlay(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 now.title,
-                                style = MaterialTheme.typography.headlineMedium,
+                                style = if (ui.isCompact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
                                 color = TvColors.TextPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -517,15 +585,17 @@ private fun LiveOverlay(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TvColors.TextSecondary,
                             )
-                            channel.next?.let { nxt ->
-                                Spacer(Modifier.width(14.dp))
-                                Text(
-                                    "Next · ${nxt.title}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TvColors.TextMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                            if (!ui.isCompact) {
+                                channel.next?.let { nxt ->
+                                    Spacer(Modifier.width(14.dp))
+                                    Text(
+                                        "Next · ${nxt.title}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TvColors.TextMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                         Spacer(Modifier.height(8.dp))
@@ -551,43 +621,84 @@ private fun LiveOverlay(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
-                .padding(start = 46.dp, end = 46.dp, bottom = 26.dp),
+                .padding(
+                    start = if (ui.isCompact) 16.dp else 46.dp,
+                    end = if (ui.isCompact) 16.dp else 46.dp,
+                    bottom = if (ui.isCompact) 12.dp else 26.dp,
+                ),
         ) {
             if (state.message != null) {
                 PlayerToast(text = state.message, modifier = Modifier.padding(bottom = 10.dp))
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                val recordLabel = when {
-                    state.recordingBusy -> "Working…"
-                    listing == null -> "Record this episode"
-                    listing.canManage -> "Cancel recording"
-                    else -> "Scheduled by ${listing.owner?.name ?: "another viewer"}"
-                }
-                TvButton(
-                    text = recordLabel,
-                    onClick = onRecordToggle,
-                    icon = Icons.Rounded.FiberManualRecord,
-                    style = when {
-                        listing != null && listing.canManage -> TvButtonStyle.Danger
-                        listing != null -> TvButtonStyle.Secondary
-                        else -> TvButtonStyle.Primary
-                    },
-                    enabled = !state.recordingBusy,
-                    focusRequester = firstActionFocus,
-                )
-                TvButton(
-                    text = if (channel.favorite) "Remove favourite" else "Add favourite",
-                    onClick = onFavoriteToggle,
-                    icon = if (channel.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                    style = TvButtonStyle.Secondary,
-                )
-                TvButton(
-                    text = "Hide controls",
-                    onClick = onHide,
-                    style = TvButtonStyle.Ghost,
-                )
+            val recordLabel = when {
+                state.recordingBusy -> "Working…"
+                listing == null -> "Record this episode"
+                listing.canManage -> "Cancel recording"
+                else -> "Scheduled by ${listing.owner?.name ?: "another viewer"}"
             }
-            Spacer(Modifier.height(14.dp))
+            val favoriteLabel = if (channel.favorite) "Remove favourite" else "Add favourite"
+            if (ui.isNarrow) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TvButton(
+                        text = recordLabel,
+                        onClick = onRecordToggle,
+                        icon = Icons.Rounded.FiberManualRecord,
+                        style = when {
+                            listing != null && listing.canManage -> TvButtonStyle.Danger
+                            listing != null -> TvButtonStyle.Secondary
+                            else -> TvButtonStyle.Primary
+                        },
+                        enabled = !state.recordingBusy,
+                        focusRequester = firstActionFocus,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TvButton(
+                            text = favoriteLabel,
+                            onClick = onFavoriteToggle,
+                            icon = if (channel.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            style = TvButtonStyle.Secondary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TvButton(
+                            text = "Hide",
+                            onClick = onHide,
+                            style = TvButtonStyle.Ghost,
+                        )
+                    }
+                }
+            } else {
+                Row(
+                    modifier = if (ui.isTouch) Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()) else Modifier,
+                    horizontalArrangement = Arrangement.spacedBy(if (ui.isCompact) 8.dp else 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TvButton(
+                        text = recordLabel,
+                        onClick = onRecordToggle,
+                        icon = Icons.Rounded.FiberManualRecord,
+                        style = when {
+                            listing != null && listing.canManage -> TvButtonStyle.Danger
+                            listing != null -> TvButtonStyle.Secondary
+                            else -> TvButtonStyle.Primary
+                        },
+                        enabled = !state.recordingBusy,
+                        focusRequester = firstActionFocus,
+                    )
+                    TvButton(
+                        text = favoriteLabel,
+                        onClick = onFavoriteToggle,
+                        icon = if (channel.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        style = TvButtonStyle.Secondary,
+                    )
+                    TvButton(
+                        text = if (ui.isCompact) "Hide" else "Hide controls",
+                        onClick = onHide,
+                        style = TvButtonStyle.Ghost,
+                    )
+                }
+            }
+            Spacer(Modifier.height(if (ui.isCompact) 8.dp else 14.dp))
             Text(
                 "Channel list",
                 style = MaterialTheme.typography.labelMedium,
@@ -596,33 +707,33 @@ private fun LiveOverlay(
             Spacer(Modifier.height(6.dp))
             LazyRow(
                 state = channelRowState,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (ui.isCompact) 8.dp else 10.dp),
                 contentPadding = PaddingValues(vertical = 4.dp),
             ) {
                 itemsIndexed(state.channels, key = { _, c -> c.id }) { index, ch ->
                     val isCurrent = ch.id == state.currentChannelId
                     FocusableCard(
                         onClick = { onPickChannel(index) },
-                        modifier = Modifier.width(174.dp).height(74.dp),
+                        modifier = Modifier.width(if (ui.isCompact) 150.dp else 174.dp).height(if (ui.isCompact) 64.dp else 74.dp),
                         shape = RoundedCornerShape(14.dp),
                         focusedScale = 1.07f,
                         background = if (isCurrent) Color(0xFF16325C) else TvColors.SurfaceElevated,
                         borderColor = if (isCurrent) TvColors.Primary.copy(alpha = 0.6f) else TvColors.OutlineSoft,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                     ) { _ ->
                         Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                             LogoArtwork(
                                 url = ch.logoUrl,
                                 name = ch.name,
-                                modifier = Modifier.size(44.dp),
+                                modifier = Modifier.size(if (ui.isCompact) 36.dp else 44.dp),
                                 shape = RoundedCornerShape(10.dp),
                                 padding = 4.dp,
                             )
-                            Spacer(Modifier.width(10.dp))
+                            Spacer(Modifier.width(if (ui.isCompact) 8.dp else 10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     ch.number.ifBlank { "—" },
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = if (ui.isCompact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
                                     color = TvColors.PrimaryBright,
                                     fontWeight = FontWeight.Bold,
                                 )

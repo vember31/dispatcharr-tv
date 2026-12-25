@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import xyz.vember31.tv.TvApplication
+import xyz.vember31.tv.ui.DeviceMode
 import xyz.vember31.tv.data.ApiException
 import xyz.vember31.tv.data.ChannelDto
 import xyz.vember31.tv.data.CreateRecordingRequest
@@ -135,7 +136,7 @@ class LivePlayerViewModel(
             PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
             PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "Network problem while tuning this channel."
             PlaybackException.ERROR_CODE_DECODING_FAILED,
-            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED -> "This channel uses a format this TV can't decode. Try selecting an output profile in Settings."
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED -> if (DeviceMode.isTv) "This channel uses a format this TV can't decode. Try selecting an output profile in Settings." else "This channel uses a format this device can't decode. Try selecting an output profile in Settings."
             else -> "Playback failed ($name)${cause?.let { ": $it" } ?: ""}"
         }
     }

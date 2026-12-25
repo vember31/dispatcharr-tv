@@ -51,6 +51,7 @@ import xyz.vember31.tv.data.progressAt
 import xyz.vember31.tv.data.progressFraction
 import xyz.vember31.tv.data.resumePositionMs
 import xyz.vember31.tv.data.timeRange
+import xyz.vember31.tv.ui.LocalDeviceUi
 import xyz.vember31.tv.ui.theme.TvColors
 
 @Composable
@@ -87,17 +88,18 @@ fun LiveChannelCard(
     onClickLong: (() -> Unit)? = null,
     now: Long = nowMs(),
 ) {
+    val compact = LocalDeviceUi.current.isCompact
     FocusableCard(
         onClick = onClick,
         onClickLong = onClickLong,
-        modifier = modifier.width(204.dp).height(200.dp),
+        modifier = modifier.width(if (compact) 164.dp else 204.dp).height(if (compact) 176.dp else 200.dp),
         shape = RoundedCornerShape(20.dp),
         focusedScale = 1.06f,
         background = TvColors.Surface,
         borderColor = TvColors.OutlineSoft,
         focusRequester = focusRequester,
         onFocused = onFocused,
-        contentPadding = PaddingValues(12.dp),
+        contentPadding = PaddingValues(if (compact) 10.dp else 12.dp),
     ) { focused ->
         Column(modifier = Modifier.fillMaxSize()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -117,7 +119,7 @@ fun LiveChannelCard(
                 LogoArtwork(
                     url = channel.logoUrl,
                     name = channel.name,
-                    modifier = Modifier.size(64.dp),
+                    modifier = Modifier.size(if (compact) 48.dp else 64.dp),
                     shape = RoundedCornerShape(16.dp),
                 )
             }
@@ -162,9 +164,10 @@ fun RecordingLandscapeCard(
     onFocused: (() -> Unit)? = null,
     now: Long = nowMs(),
 ) {
+    val compact = LocalDeviceUi.current.isCompact
     FocusableCard(
         onClick = onClick,
-        modifier = modifier.width(286.dp),
+        modifier = modifier.width(if (compact) 236.dp else 286.dp),
         shape = RoundedCornerShape(20.dp),
         focusedScale = 1.055f,
         background = TvColors.Surface,

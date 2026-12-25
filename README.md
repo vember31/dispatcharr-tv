@@ -1,6 +1,6 @@
 # Dispatch TV
 
-A native Android TV / Google TV client for [Dispatcharr](https://github.com/Dispatcharr/Dispatcharr) with a small, OIDC-secured Backend-For-Frontend (BFF) that lives inside your Kubernetes cluster.
+A native Android TV / Google TV **and phone/tablet** client for [Dispatcharr](https://github.com/Dispatcharr/Dispatcharr) with a small, OIDC-secured Backend-For-Frontend (BFF) that lives inside your Kubernetes cluster.
 
 - **Live TV & full EPG** directly from Dispatcharr — no second guide pipeline.
 - **Shared cloud DVR** with one-off and series recordings; **comskip** runs in Dispatcharr in `mark` mode and the app auto-skips commercial breaks, with Back-to-undo.
@@ -9,7 +9,7 @@ A native Android TV / Google TV client for [Dispatcharr](https://github.com/Disp
 - **Works at home and away** through one DNS-only public hostname for the BFF (no Cloudflare proxy required); Blocky resolves it locally on the LAN. Dispatcharr itself stays on its internal-only ingress / ClusterIP service.
 
 ```
-Android TV app ── HTTPS (OIDC bearer) ──▶ Traefik ──▶ tv-bff (media ns, stateless)
+Android TV / phone / tablet app ── HTTPS (OIDC bearer) ──▶ Traefik ──▶ tv-bff (media ns, stateless)
    │  device flow sign-in to Pocket ID                  ├─ Postgres `tv` db  (profiles, favorites, progress, ownership)
    │  signed play tokens for media                      ├─ Dragonfly DB 5   (EPG/recording cache, live HLS sessions)
    │                                                    └─ read-only recordings mount (EDL markers)
@@ -23,7 +23,7 @@ Android TV app ── HTTPS (OIDC bearer) ──▶ Traefik ──▶ tv-bff (me
 ## Repository layout
 
 ```
-android/              Kotlin + Jetpack Compose for TV app (single :app module)
+android/              Kotlin + Jetpack Compose adaptive TV/mobile app (single :app module)
 server/               Go BFF (`cmd/tv-bff`, `internal/...`)
 deploy/kubernetes/    Flux manifests to drop into home-ops (also kept in sync there)
 docs/                 Design notes and API reference
@@ -67,18 +67,21 @@ Go 1.27, standard `net/http` router, `pgx`, `go-redis`, `go-oidc`, Prometheus.
 - Recordings: completed files are proxied with HTTP Range passthrough; in-progress recordings use Dispatcharr's HLS playlist (rewritten so every segment stays on the BFF) and automatically redirect if the recording finalizes mid-play.
 - EDL markers are read from the read-only recordings mount (`TV_RECORDINGS_ROOT`, default `/recordings`; Dispatcharr paths under `TV_RECORDINGS_PREFIX`, default `/data/recordings`).
 
-### Android TV app (`android/`)
+### Android app — TV & phone/tablet (`android/`)
 
-Kotlin 2.4, Compose (BOM 2026.12.00), Media3 ExoPlayer 1.11, OkHttp 5, Coil 3, kotlinx.serialization. `minSdk 26`, `compileSdk 37.2`, targeting Google TV / Chromecast 1080p (960×540 dp) and up.
+Kotlin 2.4, Compose (BOM 2026.12.00), Media3 ExoPlayer 1.11, OkHttp 5, Coil 3, kotlinx.serialization. `minSdk 26`, `compileSdk 37.2`. One universal APK adapts automatically:
 
-- **Sign-in:** Pocket ID OAuth 2.0 Device Authorization Grant (RFC 8628) directly from the TV: QR code + 8-character code, polling with `slow_down`/expiry handling. Public client, scopes `openid profile email groups offline_access`. Tokens are stored encrypted with an AES-256-GCM key in **Android Keystore** (no plaintext fallback). Refresh tokens rotate; refresh is single-flight per profile and persisted atomically; `invalid_grant` marks the profile for sign-in again.
+- **Android TV / Google TV:** the original 10-foot D-pad UI tuned for 1080p (960×540 dp) and up, with the same focus glow/scale, rail navigation and remote shortcuts.
+- **Phones & tablets:** touch layout with bottom navigation, compact responsive cards/dialogs, safe-area/notch handling, native Android keyboard for search and server entry, share/open-in-browser device sign-in, and touch-first players (tap to toggle controls, double-tap sides to seek −10 s/+30 s, scrub the timeline, tap channels to zap). Players rotate to landscape on phones and restore on exit.
+
+- **Sign-in:** Pocket ID OAuth 2.0 Device Authorization Grant (RFC 8628) directly from the device: QR code + 8-character code on TV, or an “Open Pocket ID”/copy-code flow on phones, polling with `slow_down`/expiry handling. Public client, scopes `openid profile email groups offline_access`. Tokens are stored encrypted with an AES-256-GCM key in **Android Keystore** (no plaintext fallback). Refresh tokens rotate; refresh is single-flight per profile and persisted atomically; `invalid_grant` marks the profile for sign-in again.
 - **Multi-user:** multiple Pocket ID accounts can be signed in on one TV. Cold start with more than one profile shows **Who's watching?**; each profile has its own favorites, resume points, auto-skip preference and DVR playlist. Profiles are added from the picker or Settings.
 - **Home:** cinematic hero for the currently highlighted live channel plus shelves for Continue watching, Live TV, Coming up and Recently recorded.
-- **Guide:** virtualized 6-hour grid with a pinned channel column, shared focus-driven timeline pan (no nested scroll conflicts), Now marker, recording/series badges, Earlier/Now/Later navigation, and a program action dialog (Watch live, Record this episode, Record new episodes/all, change/remove series rule, remove/stop recording).
+- **Guide:** virtualized 6-hour grid with a pinned channel column, shared focus-driven timeline pan on TV and horizontal drag-to-pan on touch, Now marker, recording/series badges, Earlier/Now/Later navigation, and a program action dialog (Watch live, Record this episode, Record new episodes/all, change/remove series rule, remove/stop recording).
 - **Recordings:** In progress / Upcoming / Completed / Series rules tabs, polling refresh, detail screen with Play/Resume, Play from beginning, +15/+30 min, Stop, Run comskip again, Delete (owner/admin only), and comskip marker count.
-- **Live player:** ExoPlayer HLS with tuned buffering, D-pad channel up/down zapping, channel toast, overlay with Record/Cancel, Favourite toggle, channel strip, channel list, buffering/retry states, and clear messages for provider connection limits.
-- **Recording player:** resume from progress, progress saving every 5 s and on exit, D-pad seeking, timeline with commercial-break markers, automatic comskip jump, “Commercials skipped · press Back to undo” with per-break suppression, auto-skip toggle, in-progress HLS playback.
-- **Search:** on-screen keyboard dialog plus Android TV voice recognition intent; results across channels, EPG programmes and recordings with the same action dialog.
+- **Live player:** ExoPlayer HLS with tuned buffering, D-pad channel up/down zapping on TV, tap-to-open controls and channel strip zapping on touch, channel toast, overlay with Record/Cancel, Favourite toggle, buffering/retry states, and clear messages for provider connection limits.
+- **Recording player:** resume from progress, progress saving every 5 s and on exit, D-pad seeking on TV and double-tap/scrubber seeking on touch, timeline with commercial-break markers, automatic comskip jump, “Commercials skipped · Back undoes it” with per-break suppression, auto-skip toggle, in-progress HLS playback.
+- **Search:** on-screen keyboard dialog plus Android TV voice recognition intent on TV; inline native search field with IME search on touch; results across channels, EPG programmes and recordings with the same action dialog.
 
 ## Local development
 
@@ -171,7 +174,7 @@ All API routes except `/healthz`, `/readyz`, `/internal/dispatcharr/events` and 
 - The BFF keeps no DVR state of its own — if Dispatcharr resets a rule/recording, the BFF follows on the next refresh.
 - Live HLS session handoff is stored in Dragonfly; if Dragonfly is down, playback still works but the immediate pre-tune stop of the previous stream degrades to Dispatcharr's own reaper.
 - The app is distributed as a signed APK on GitHub Releases (sideload via ADB, Downloader, or Obtainium); no Play Store listing is required.
-- The TV UI is tuned for Google TV / Chromecast 1080p (960×540 dp) and scales up to 4K.
+- The TV UI is tuned for Google TV / Chromecast 1080p (960×540 dp) and scales up to 4K. The same APK detects TV vs. phone/tablet from the platform (`UiModeManager`/Leanback) and switches to the touch layout with no server-side changes.
 
 ## License
 
