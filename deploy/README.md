@@ -10,6 +10,7 @@ These are the pieces that need to exist in the [home-ops](https://github.com/vem
 | `kubernetes/apps/security/pocket-id-operator/groups/tv-users.yaml` | Pocket ID group of household viewers allowed to use the TV app |
 | `kubernetes/apps/media/dispatcharr/app/helmrelease.yaml` | Mounts `nfs-omv-media-recordings` at `/data/recordings` so DVR files land on the shared media share |
 | `kubernetes/apps/networking/blocky/app/config/config.yml` | `tv.${SECRET_DOMAIN}: ${TRAEFIK_IP}` so LAN/VPN clients reach the BFF without hairpinning through the WAN |
+| `kubernetes/apps/networking/traefik/middlewares/external-direct-api.yaml` | CrowdSec bouncer/AppSec without HTML error-pages, so JSON API errors survive |
 | GitLab CI/CD variable `tv` (project 52307911) | `TV_POSTGRES_USER`, `TV_POSTGRES_PASS`, `TV_SESSION_SECRET`, `TV_WEBHOOK_TOKEN` |
 
 Dispatcharr stays on its internal-only ingress (`dispatcharr.local.${SECRET_DOMAIN}`); nothing in this change exposes Dispatcharr publicly.
@@ -84,11 +85,11 @@ In `kubernetes/apps/networking/blocky/app/config/config.yml`, under `customDNS.m
     tv.${SECRET_DOMAIN}: ${TRAEFIK_IP}
 ```
 
-The ingress uses the same DNS-only pattern as Silo: `external-dns.kubernetes.io/target: "ipv4.${SECRET_DOMAIN}"` and `external-dns.kubernetes.io/cloudflare-proxied: "false"` with `networking-external-direct-with-errors` (CrowdSec bouncer/AppSec + error pages) and a Let's Encrypt certificate via the existing DNS-01 issuer. Only Traefik's WAN 443 is reachable; Dispatcharr remains private.
+The ingress uses the same DNS-only pattern as Silo: `external-dns.kubernetes.io/target: "ipv4.${SECRET_DOMAIN}"` and `external-dns.kubernetes.io/cloudflare-proxied: "false"` with `networking-external-direct-api` (CrowdSec bouncer/AppSec; no HTML error-pages so JSON error bodies reach the app) and a Let's Encrypt certificate via the existing DNS-01 issuer. Only Traefik's WAN 443 is reachable; Dispatcharr remains private.
 
 ## 5. GitOps
 
-Copy `kubernetes/apps/media/tv/` into home-ops and add `- ./tv/ks.yaml` to `kubernetes/apps/media/kustomization.yaml`, add `tv-users` to `kubernetes/apps/security/pocket-id-operator/groups/kustomization.yaml`, apply the Blocky line and Dispatcharr persistence snippet, commit and push. Flux reconciles:
+Copy `kubernetes/apps/media/tv/` and `kubernetes/apps/networking/traefik/middlewares/external-direct-api.yaml` (plus its kustomization entry) into home-ops and add `- ./tv/ks.yaml` to `kubernetes/apps/media/kustomization.yaml`, add `tv-users` to `kubernetes/apps/security/pocket-id-operator/groups/kustomization.yaml`, apply the Blocky line and Dispatcharr persistence snippet, commit and push. Flux reconciles:
 
 - `tv` Kustomization depends on `dispatcharr`, `cloudnative-pg-cluster`, `dragonfly-cluster`, `external-secrets-stores`, `pocket-id-groups`, `pocket-id-operator`.
 - The `tv-android` OIDC client needs the `tv-users` group CR first (handled by the dependency).
