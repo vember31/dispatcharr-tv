@@ -33,6 +33,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -99,57 +100,38 @@ fun MainShell(appVm: AppViewModel, onSwitchProfile: () -> Unit, onSignOut: () ->
         }
     }
 
+    val saveableStateHolder = rememberSaveableStateHolder()
+
     Box(modifier = Modifier.fillMaxSize().background(TvColors.BackgroundGradient)) {
-        Row(modifier = Modifier.fillMaxSize()) {
-            NavRail(
-                selected = tab,
-                profile = active,
-                onSelect = ::switchTab,
-                onProfileClick = onSwitchProfile,
-            )
-            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                when (tab) {
-                    MainTab.Home -> HomeScreen(
-                        vm = homeVm,
-                        profile = active,
-                        focusSignal = focusSignal,
-                        onOpenLive = { player = PlayerRequest.Live(it) },
-                        onOpenRecording = { id -> player = PlayerRequest.Recording(id, false) },
-                        onOpenRecordingDetail = { detailId = it },
-                        onOpenGuide = { switchTab(MainTab.Guide) },
-                    )
-                    MainTab.Guide -> GuideScreen(
-                        vm = guideVm,
-                        profile = active,
-                        focusSignal = focusSignal,
-                        onOpenLive = { player = PlayerRequest.Live(it) },
-                    )
-                    MainTab.Recordings -> RecordingsScreen(
-                        vm = recordingsVm,
-                        profile = active,
-                        focusSignal = focusSignal,
-                        onOpenDetail = { detailId = it },
-                    )
-                    MainTab.Search -> SearchScreen(
-                        vm = searchVm,
-                        focusSignal = focusSignal,
-                        onOpenLive = { player = PlayerRequest.Live(it) },
-                        onOpenDetail = { detailId = it },
-                    )
-                    MainTab.Settings -> SettingsScreen(
+        val currentPlayer = player
+        val selectedDetail = detailId
+        when {
+            // Only one surface is composed at a time so focus can never escape
+            // from a full-screen player/detail overlay into hidden UI behind it,
+            // and playback does not keep the guide/shelves recomposing.
+            currentPlayer != null -> key(currentPlayer) {
+                when (currentPlayer) {
+                    is PlayerRequest.Live -> LivePlayerScreen(
                         appVm = appVm,
-                        profile = active,
-                        focusSignal = focusSignal,
-                        onSwitchProfile = onSwitchProfile,
-                        onSignOut = onSignOut,
+                        channelId = currentPlayer.channelId,
+                        onExit = {
+                            player = null
+                            focusSignal++
+                        },
+                    )
+                    is PlayerRequest.Recording -> RecordingPlayerScreen(
+                        appVm = appVm,
+                        recordingId = currentPlayer.recordingId,
+                        restart = currentPlayer.restart,
+                        onExit = {
+                            player = null
+                            focusSignal++
+                            recordingsVm.load(silent = true)
+                        },
                     )
                 }
             }
-        }
-
-        val selectedDetail = detailId
-        if (selectedDetail != null) {
-            RecordingDetailOverlay(
+            selectedDetail != null -> RecordingDetailOverlay(
                 vm = recordingsVm,
                 profile = active,
                 recordingId = selectedDetail,
@@ -162,31 +144,53 @@ fun MainShell(appVm: AppViewModel, onSwitchProfile: () -> Unit, onSignOut: () ->
                     player = PlayerRequest.Recording(recId, restart)
                 },
             )
-        }
-
-        val currentPlayer = player
-        if (currentPlayer != null) {
-            key(currentPlayer) {
-            when (currentPlayer) {
-                is PlayerRequest.Live -> LivePlayerScreen(
-                    appVm = appVm,
-                    channelId = currentPlayer.channelId,
-                    onExit = {
-                        player = null
-                        focusSignal++
-                    },
-                )
-                is PlayerRequest.Recording -> RecordingPlayerScreen(
-                    appVm = appVm,
-                    recordingId = currentPlayer.recordingId,
-                    restart = currentPlayer.restart,
-                    onExit = {
-                        player = null
-                        focusSignal++
-                        recordingsVm.load(silent = true)
-                    },
-                )
-            }
+            else -> saveableStateHolder.SaveableStateProvider("main") {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    NavRail(
+                        selected = tab,
+                        profile = active,
+                        onSelect = ::switchTab,
+                        onProfileClick = onSwitchProfile,
+                    )
+                    Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        when (tab) {
+                            MainTab.Home -> HomeScreen(
+                                vm = homeVm,
+                                profile = active,
+                                focusSignal = focusSignal,
+                                onOpenLive = { player = PlayerRequest.Live(it) },
+                                onOpenRecording = { id -> player = PlayerRequest.Recording(id, false) },
+                                onOpenRecordingDetail = { detailId = it },
+                                onOpenGuide = { switchTab(MainTab.Guide) },
+                            )
+                            MainTab.Guide -> GuideScreen(
+                                vm = guideVm,
+                                profile = active,
+                                focusSignal = focusSignal,
+                                onOpenLive = { player = PlayerRequest.Live(it) },
+                            )
+                            MainTab.Recordings -> RecordingsScreen(
+                                vm = recordingsVm,
+                                profile = active,
+                                focusSignal = focusSignal,
+                                onOpenDetail = { detailId = it },
+                            )
+                            MainTab.Search -> SearchScreen(
+                                vm = searchVm,
+                                focusSignal = focusSignal,
+                                onOpenLive = { player = PlayerRequest.Live(it) },
+                                onOpenDetail = { detailId = it },
+                            )
+                            MainTab.Settings -> SettingsScreen(
+                                appVm = appVm,
+                                profile = active,
+                                focusSignal = focusSignal,
+                                onSwitchProfile = onSwitchProfile,
+                                onSignOut = onSignOut,
+                            )
+                        }
+                    }
+                }
             }
         }
     }
