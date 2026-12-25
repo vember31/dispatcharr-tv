@@ -3,6 +3,7 @@ package xyz.vember31.tv.ui.player
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.cancel
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -292,12 +293,22 @@ class RecordingPlayerViewModel(
 
     fun currentPositionForExit(): Long = player.currentPosition.coerceAtLeast(0)
 
-    override fun onCleared() {
-        super.onCleared()
+    private var released = false
+
+    /** Explicit teardown used when the player composable leaves composition. */
+    fun release() {
+        if (released) return
+        released = true
         saveProgressNow(positionOverride = currentPositionForExit())
         monitorJob?.cancel()
         skipNoticeJob?.cancel()
         loadJob?.cancel()
+        viewModelScope.cancel()
         player.release()
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        release()
     }
 }

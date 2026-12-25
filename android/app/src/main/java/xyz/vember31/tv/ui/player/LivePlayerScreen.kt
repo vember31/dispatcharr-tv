@@ -84,7 +84,6 @@ import xyz.vember31.tv.ui.components.Tag
 import xyz.vember31.tv.ui.components.TvButton
 import xyz.vember31.tv.ui.components.TvButtonStyle
 import xyz.vember31.tv.ui.PlayerToast
-import xyz.vember31.tv.ui.tvViewModel
 import xyz.vember31.tv.ui.theme.TvColors
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -97,7 +96,10 @@ fun LivePlayerScreen(
     onExit: () -> Unit,
 ) {
     val app = LocalContext.current.applicationContext as TvApplication
-    val vm: LivePlayerViewModel = tvViewModel(key = "live-player") { LivePlayerViewModel(app, channelId) }
+    val vm: LivePlayerViewModel = remember { LivePlayerViewModel(app, channelId) }
+    DisposableEffect(Unit) {
+        onDispose { vm.release() }
+    }
     val state by vm.state.collectAsStateWithLifecycle()
     val channel = state.currentChannel
 

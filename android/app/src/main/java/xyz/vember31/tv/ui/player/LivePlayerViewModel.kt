@@ -3,6 +3,7 @@ package xyz.vember31.tv.ui.player
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.cancel
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -341,14 +342,26 @@ class LivePlayerViewModel(
         _state.update { it.copy(message = null) }
     }
 
-    override fun onCleared() {
-        super.onCleared()
+    private var released = false
+
+    /** Explicit teardown used when the player composable leaves composition. */
+    fun release() {
+        if (released) return
+        released = true
         val sid = currentSessionId
         currentSessionId = ""
         val subSnapshot = sub
+        tuneJob?.cancel()
+        recordingRefreshJob?.cancel()
+        viewModelScope.cancel()
         player.release()
         if (sid.isNotBlank() && subSnapshot.isNotBlank()) {
             container.appScope.launch { runCatching { api.stopStream(subSnapshot, sid) } }
         }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        release()
     }
 }

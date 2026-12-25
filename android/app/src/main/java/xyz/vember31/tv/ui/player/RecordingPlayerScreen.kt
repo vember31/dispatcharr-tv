@@ -82,7 +82,6 @@ import xyz.vember31.tv.ui.components.Tag
 import xyz.vember31.tv.ui.components.TvButton
 import xyz.vember31.tv.ui.components.TvButtonStyle
 import xyz.vember31.tv.ui.theme.TvColors
-import xyz.vember31.tv.ui.tvViewModel
 
 @Composable
 fun RecordingPlayerScreen(
@@ -92,8 +91,9 @@ fun RecordingPlayerScreen(
     onExit: () -> Unit,
 ) {
     val app = LocalContext.current.applicationContext as TvApplication
-    val vm: RecordingPlayerViewModel = tvViewModel(key = "recording-player-$recordingId-$restart") {
-        RecordingPlayerViewModel(app, recordingId, restart)
+    val vm: RecordingPlayerViewModel = remember { RecordingPlayerViewModel(app, recordingId, restart) }
+    DisposableEffect(Unit) {
+        onDispose { vm.release() }
     }
     val state by vm.state.collectAsStateWithLifecycle()
     val rec = state.recording

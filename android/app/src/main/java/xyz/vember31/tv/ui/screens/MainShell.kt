@@ -28,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -165,6 +166,7 @@ fun MainShell(appVm: AppViewModel, onSwitchProfile: () -> Unit, onSignOut: () ->
 
         val currentPlayer = player
         if (currentPlayer != null) {
+            key(currentPlayer) {
             when (currentPlayer) {
                 is PlayerRequest.Live -> LivePlayerScreen(
                     appVm = appVm,
@@ -184,6 +186,7 @@ fun MainShell(appVm: AppViewModel, onSwitchProfile: () -> Unit, onSignOut: () ->
                         recordingsVm.load(silent = true)
                     },
                 )
+            }
             }
         }
     }
