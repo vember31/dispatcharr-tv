@@ -176,15 +176,17 @@ fun GuideScreen(
 
     fun pickNowProgram(): Pair<GuideChannelDto, ProgramDto>? {
         val nowAt = nowMs()
+        var fallback: Pair<GuideChannelDto, ProgramDto>? = null
         for (ch in state.channels) {
             val progs = state.programsByChannel[ch.id].orEmpty()
             if (progs.isEmpty()) continue
-            val airing = progs.firstOrNull { it.startMs() <= nowAt && it.endMs() > nowAt }
-            val upcoming = progs.firstOrNull { it.startMs() > nowAt }
-            val candidate = airing ?: upcoming ?: progs.firstOrNull()
-            if (candidate != null) return ch to candidate
+            progs.firstOrNull { it.startMs() <= nowAt && it.endMs() > nowAt }?.let { return ch to it }
+            if (fallback == null) {
+                val candidate = progs.firstOrNull { it.startMs() > nowAt } ?: progs.firstOrNull()
+                if (candidate != null) fallback = ch to candidate
+            }
         }
-        return null
+        return fallback
     }
 
     fun targetForProgram(program: ProgramDto, startMs: Long, endMs: Long, laneWidth: Int): Float {
@@ -204,6 +206,14 @@ fun GuideScreen(
         }
     }
 
+    fun onNowClick() {
+        val targetStart = GuideViewModel.defaultStart(nowMs())
+        if (state.loading || state.startMs != targetStart) {
+            vm.goToNow()
+        }
+        nowRequest++
+    }
+
     LaunchedEffect(focusSignal) {
         vm.refresh()
         val key = lastFocusedKey ?: initialFocusKey
@@ -217,13 +227,16 @@ fun GuideScreen(
     // programme and scroll to its start so its title and the Now line are visible.
     LaunchedEffect(state.startMs, state.loading, state.channels, state.programsByChannel, laneWidthPx, nowRequest) {
         val forceNow = nowRequest > 0
+        if (forceNow && !state.loading && state.error != null) {
+            nowRequest = 0
+        }
         if (!state.loading && state.startMs > 0 && laneWidthPx > 0 && (focusedWindowStart != state.startMs || forceNow)) {
             focusedWindowStart = state.startMs
             val pick = pickNowProgram()
             val key = pick?.let { programKey(it.first.id, it.second) }
             initialFocusKey = key
             lastFocusedKey = key
-            val target = pick?.let { targetForProgram(it.second, state.startMs, state.endMs, laneWidthPx) } ?: 0f
+            val target = if (forceNow) 0f else pick?.let { targetForProgram(it.second, state.startMs, state.endMs, laneWidthPx) } ?: 0f
             runCatching { scrollX.snapTo(target) }
             if (forceNow) nowRequest = 0
             if (key != null) {
@@ -271,7 +284,7 @@ fun GuideScreen(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         TvButton("Earlier", { vm.shiftWindow(-3) }, style = TvButtonStyle.Secondary, icon = Icons.Rounded.ChevronLeft)
-                        TvButton("Now", { vm.goToNow(); nowRequest++ }, style = TvButtonStyle.Secondary)
+                        TvButton("Now", { onNowClick() }, style = TvButtonStyle.Secondary)
                         TvButton("Later", { vm.shiftWindow(3) }, style = TvButtonStyle.Secondary, icon = Icons.Rounded.ChevronRight)
                         TvButton("Refresh", { vm.refresh() }, style = TvButtonStyle.Ghost, icon = Icons.Rounded.Refresh)
                     }
@@ -299,13 +312,11 @@ fun GuideScreen(
                     )
                     Spacer(Modifier.height(8.dp))
                     Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        TvButton("Earlier", { vm.shiftWindow(-3) }, style = TvButtonStyle.Secondary, icon = Icons.Rounded.ChevronLeft)
-                        TvButton("Now", { vm.goToNow(); nowRequest++ }, style = TvButtonStyle.Secondary)
-                        TvButton("Later", { vm.shiftWindow(3) }, style = TvButtonStyle.Secondary, icon = Icons.Rounded.ChevronRight)
+                        TvButton("Now", { onNowClick() }, style = TvButtonStyle.Secondary)
                         TvButton("Refresh", { vm.refresh() }, style = TvButtonStyle.Ghost, icon = Icons.Rounded.Refresh)
                     }
                 }
