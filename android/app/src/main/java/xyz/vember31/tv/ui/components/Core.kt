@@ -48,12 +48,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -87,6 +89,7 @@ fun FocusableCard(
     content: @Composable BoxScope.(focused: Boolean) -> Unit,
 ) {
     val isTv = LocalDeviceUi.current.isTv
+    val haptics = LocalHapticFeedback.current
     var focused by remember { mutableStateOf(false) }
     val visualFocused = focused && enabled && isTv
     val scale by animateFloatAsState(
@@ -139,7 +142,15 @@ fun FocusableCard(
                             } else false
                         }
                         .pointerInput(enabled) {
-                            detectTapGestures(onTap = { onClick() }, onLongPress = onClickLong?.let { cb -> { _: Offset -> cb() } })
+                            detectTapGestures(
+                                onTap = { onClick() },
+                                onLongPress = onClickLong?.let { cb ->
+                                    { _: Offset ->
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        cb()
+                                    }
+                                },
+                            )
                         }
                 } else Modifier
             )

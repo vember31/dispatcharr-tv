@@ -7,7 +7,9 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,6 +57,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
@@ -284,7 +287,12 @@ fun GuideScreen(
                         color = TvColors.TextPrimary,
                     )
                     Text(
-                        if (state.startMs > 0) windowLabel(state.startMs, state.endMs) else "Loading guide…",
+                        buildString {
+                            append("Now ")
+                            append(now.clockLabel())
+                            if (state.startMs > 0) append(" · ${windowLabel(state.startMs, state.endMs)}")
+                            else append(" · Loading guide…")
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = TvColors.TextSecondary,
                     )
@@ -335,15 +343,28 @@ fun GuideScreen(
                             .then(
                                 if (ui.isTouch) {
                                     Modifier.pointerInput(maxScroll) {
-                                        var dragTarget = 0f
-                                        detectHorizontalDragGestures(
-                                            onDragStart = { dragTarget = scrollX.value },
-                                            onHorizontalDrag = { change, dragAmount ->
-                                                change.consume()
-                                                dragTarget = (dragTarget - dragAmount).coerceIn(0f, maxScroll)
-                                                scope.launch { scrollX.snapTo(dragTarget) }
-                                            },
-                                        )
+                                        awaitEachGesture {
+                                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                            var lastX = down.position.x
+                                            var dragging = false
+                                            var dragTarget = scrollX.value
+                                            while (true) {
+                                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                if (!change.pressed) break
+                                                val dx = change.position.x - lastX
+                                                lastX = change.position.x
+                                                if (!dragging && abs(change.position.x - down.position.x) >= viewConfiguration.touchSlop) {
+                                                    dragging = true
+                                                    dragTarget = scrollX.value
+                                                }
+                                                if (dragging) {
+                                                    change.consume()
+                                                    dragTarget = (dragTarget - dx).coerceIn(0f, maxScroll)
+                                                    scope.launch { scrollX.snapTo(dragTarget) }
+                                                }
+                                            }
+                                        }
                                     }
                                 } else {
                                     Modifier
@@ -405,6 +426,7 @@ fun GuideScreen(
                                             lastFocusedKey = programKey(channel.id, program)
                                             selected = GuideSelection(channel, program)
                                         },
+                                        onTune = { channelId -> onOpenLive(channelId) },
                                     )
                                 }
                             }
@@ -473,6 +495,7 @@ private fun GuideChannelRow(
     selectedKey: String?,
     onFocused: (String, ProgramDto) -> Unit,
     onClick: (ProgramDto) -> Unit,
+    onTune: (Int) -> Unit,
 ) {
     val ui = LocalDeviceUi.current
     Row(
@@ -480,7 +503,16 @@ private fun GuideChannelRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
-            modifier = Modifier.width(channelColWidth).padding(end = if (ui.isCompact) 6.dp else 12.dp),
+            modifier = Modifier
+                .width(channelColWidth)
+                .then(
+                    if (ui.isTouch) {
+                        Modifier.clickable(onClickLabel = "Watch ${channel.name}") { onTune(channel.id) }
+                    } else {
+                        Modifier
+                    },
+                )
+                .padding(end = if (ui.isCompact) 6.dp else 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             LogoArtwork(
@@ -573,11 +605,13 @@ private fun ProgramLane(
                 GuideProgramCard(
                     program = p,
                     now = now,
+                    windowStartMs = startMs,
                     channelId = channel.id,
                     focusRequester = requester,
                     requestInitialFocus = key == initialFocusKey,
                     onFocused = { onFocused(key, p) },
                     onClick = { onClick(p) },
+                    onLongClick = { onClick(p) },
                 )
             }
         },
@@ -608,11 +642,13 @@ private fun ProgramLane(
 private fun GuideProgramCard(
     program: ProgramDto,
     now: Long,
+    windowStartMs: Long,
     channelId: Int,
     focusRequester: FocusRequester,
     requestInitialFocus: Boolean,
     onFocused: () -> Unit,
     onClick: () -> Unit,
+    onLongClick: () -> Unit = onClick,
 ) {
     val airing = program.isAiringAt(now)
     val ended = program.endMs() <= now
@@ -626,6 +662,7 @@ private fun GuideProgramCard(
     }
     FocusableCard(
         onClick = onClick,
+        onClickLong = onLongClick,
         shape = RoundedCornerShape(11.dp),
         focusedScale = 1.035f,
         focusRingColor = TvColors.PrimaryBright,
@@ -676,7 +713,7 @@ private fun GuideProgramCard(
                 Spacer(Modifier.weight(1f))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        program.startMs().shortTimeLabel(),
+                        maxOf(program.startMs(), windowStartMs).shortTimeLabel(),
                         style = MaterialTheme.typography.labelSmall,
                         color = if (ended) TvColors.TextMuted else TvColors.TextSecondary,
                         maxLines = 1,
