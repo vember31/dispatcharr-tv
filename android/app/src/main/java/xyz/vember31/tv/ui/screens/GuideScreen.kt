@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import xyz.vember31.tv.data.GuideChannelDto
@@ -354,14 +355,22 @@ fun GuideScreen(
                                                 if (!change.pressed) break
                                                 val dx = change.position.x - lastX
                                                 lastX = change.position.x
-                                                if (!dragging && abs(change.position.x - down.position.x) >= viewConfiguration.touchSlop) {
-                                                    dragging = true
-                                                    dragTarget = scrollX.value
+                                                if (!dragging) {
+                                                    val totalDx = abs(change.position.x - down.position.x)
+                                                    val totalDy = abs(change.position.y - down.position.y)
+                                                    if (totalDy >= viewConfiguration.touchSlop && totalDy > totalDx) {
+                                                        // Vertical scroll wins; never consume or fight the LazyColumn.
+                                                        break
+                                                    }
+                                                    if (totalDx >= viewConfiguration.touchSlop && totalDx > totalDy) {
+                                                        dragging = true
+                                                        dragTarget = scrollX.value
+                                                    }
                                                 }
                                                 if (dragging) {
                                                     change.consume()
                                                     dragTarget = (dragTarget - dx).coerceIn(0f, maxScroll)
-                                                    scope.launch { scrollX.snapTo(dragTarget) }
+                                                    scope.launch(start = CoroutineStart.UNDISPATCHED) { scrollX.snapTo(dragTarget) }
                                                 }
                                             }
                                         }
@@ -545,16 +554,6 @@ private fun GuideChannelRow(
                 .fillMaxHeight()
                 .clipToBounds(),
         ) {
-            // "Now" marker
-            if (startMs > 0 && now >= startMs && now <= endMs) {
-                Box(
-                    modifier = Modifier
-                        .offset { IntOffset((((now - startMs) / 60000f) * minutePx - scrollX.value).roundToInt(), 0) }
-                        .width(2.dp)
-                        .fillMaxHeight()
-                        .background(TvColors.Primary.copy(alpha = 0.5f)),
-                )
-            }
             if (programs.isNotEmpty() && startMs > 0) {
                 ProgramLane(
                     channel = channel,
@@ -597,6 +596,9 @@ private fun ProgramLane(
     val cardHeight = with(density) { 62.dp.roundToPx() }
     val topPad = with(density) { 6.dp.roundToPx() }
     val minWidth = with(density) { 40.dp.roundToPx() }
+    val nowLinePx = with(density) { 2.dp.roundToPx() }
+    val showNow = startMs > 0 && now >= startMs && now <= endMs
+    val rowHeight = cardHeight + topPad * 2
     Layout(
         content = {
             programs.forEach { p ->
@@ -614,6 +616,14 @@ private fun ProgramLane(
                     onLongClick = { onClick(p) },
                 )
             }
+            if (showNow) {
+                Box(
+                    modifier = Modifier
+                        .width(2.dp)
+                        .fillMaxHeight()
+                        .background(TvColors.Primary.copy(alpha = 0.65f)),
+                )
+            }
         },
         modifier = Modifier.offset { IntOffset(-scrollX.value.roundToInt(), 0) },
     ) { measurables, _ ->
@@ -628,11 +638,20 @@ private fun ProgramLane(
             ws[i] = (right - left).roundToInt().coerceAtLeast(minWidth)
         }
         val placeables = measurables.mapIndexed { i, m ->
-            m.measure(Constraints.fixed(ws[i] - gapPx.coerceAtMost((ws[i] - minWidth).coerceAtLeast(0)), cardHeight))
+            if (i < programs.size) {
+                m.measure(Constraints.fixed(ws[i] - gapPx.coerceAtMost((ws[i] - minWidth).coerceAtLeast(0)), cardHeight))
+            } else {
+                m.measure(Constraints.fixed(nowLinePx, rowHeight))
+            }
         }
-        layout(totalWidthPx, cardHeight + topPad * 2) {
+        layout(totalWidthPx, rowHeight) {
             placeables.forEachIndexed { i, placeable ->
-                placeable.place(xs[i], topPad)
+                if (i < programs.size) {
+                    placeable.place(xs[i], topPad)
+                } else if (showNow) {
+                    val nowX = (((now - startMs) / 60000f) * minutePx).roundToInt()
+                    placeable.place(nowX, 0)
+                }
             }
         }
     }
@@ -742,7 +761,11 @@ private fun TimelineHeader(
     now: Long,
 ) {
     if (startMs <= 0 || endMs <= startMs) return
+    val density = LocalDensity.current
     val zone = ZoneId.systemDefault()
+    val lineWidthPx = with(density) { 2.dp.roundToPx() }
+    val dotSizePx = with(density) { 10.dp.roundToPx() }
+    val showNow = now >= startMs && now <= endMs
     val ticks = remember(startMs, endMs) {
         val list = mutableListOf<Pair<Long, String>>()
         val startZ = startMs.instantAt(zone)
@@ -760,7 +783,7 @@ private fun TimelineHeader(
     Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
         Layout(
             content = {
-                ticks.forEach { (tick, label) ->
+                ticks.forEach { (_, label) ->
                     Text(
                         text = label,
                         style = MaterialTheme.typography.labelMedium,
@@ -768,30 +791,48 @@ private fun TimelineHeader(
                         maxLines = 1,
                     )
                 }
+                if (showNow) {
+                    Box(
+                        modifier = Modifier
+                            .width(2.dp)
+                            .fillMaxHeight()
+                            .background(TvColors.Primary),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(TvColors.Primary),
+                    )
+                }
             },
             modifier = Modifier.offset { IntOffset(-scrollX.value.roundToInt(), 0) },
-        ) { measurables, _ ->
+        ) { measurables, constraints ->
+            val tickCount = ticks.size
             val xs = ticks.map { ((it.first - startMs) / 60000f * minutePx).roundToInt() + 8 }
-            val placeables = measurables.map { it.measure(Constraints()) }
-            layout(totalWidthPx, placeables.maxOfOrNull { it.height } ?: 0) {
-                placeables.forEachIndexed { i, p -> p.place(xs.getOrElse(i) { 0 }, 0) }
+            val headerHeight = if (constraints.hasBoundedHeight) constraints.maxHeight else 0
+            val placeables = measurables.mapIndexed { i, m ->
+                when {
+                    i < tickCount -> m.measure(Constraints())
+                    i == tickCount -> m.measure(Constraints.fixed(lineWidthPx, headerHeight))
+                    else -> m.measure(Constraints.fixed(dotSizePx, dotSizePx))
+                }
             }
-        }
-        if (now >= startMs && now <= endMs) {
-            Box(
-                modifier = Modifier
-                    .offset { IntOffset((((now - startMs) / 60000f) * minutePx - scrollX.value).roundToInt(), 0) }
-                    .width(2.dp)
-                    .fillMaxHeight()
-                    .background(TvColors.Primary),
-            )
-            Box(
-                modifier = Modifier
-                    .offset { IntOffset((((now - startMs) / 60000f) * minutePx - scrollX.value).roundToInt() - 4, 0) }
-                    .size(10.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(TvColors.Primary),
-            )
+            layout(totalWidthPx, headerHeight) {
+                placeables.forEachIndexed { i, p ->
+                    when {
+                        i < tickCount -> p.place(xs.getOrElse(i) { 0 }, 0)
+                        i == tickCount -> {
+                            val nowX = (((now - startMs) / 60000f) * minutePx).roundToInt()
+                            p.place(nowX, 0)
+                        }
+                        else -> {
+                            val nowX = (((now - startMs) / 60000f) * minutePx).roundToInt()
+                            p.place(nowX - dotSizePx / 2, 0)
+                        }
+                    }
+                }
+            }
         }
     }
 }
