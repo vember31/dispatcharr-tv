@@ -141,6 +141,7 @@ fun GuideScreen(
     var initialFocusKey by remember { mutableStateOf<String?>(null) }
     var lastFocusedKey by remember { mutableStateOf<String?>(null) }
     var focusedWindowStart by remember { mutableLongStateOf(0L) }
+    var nowRequest by remember { mutableIntStateOf(0) }
     var selected by remember { mutableStateOf<GuideSelection?>(null) }
     var toast by remember { mutableStateOf<String?>(null) }
     val retryFocus = remember { FocusRequester() }
@@ -152,6 +153,7 @@ fun GuideScreen(
     }
     val totalWidthPx = if (state.endMs > state.startMs) (((state.endMs - state.startMs) / 60000f) * minutePx).roundToInt() else 0
     val maxScroll = (totalWidthPx - laneWidthPx).coerceAtLeast(0).toFloat()
+    val visibleChannels = state.channels.filter { !state.programsByChannel[it.id].isNullOrEmpty() }
 
     fun revealProgram(p: ProgramDto) {
         if (laneWidthPx <= 0 || state.startMs <= 0L) return
@@ -168,11 +170,26 @@ fun GuideScreen(
         }
     }
 
-    fun revealNow() {
-        val target = if (now in state.startMs..state.endMs && state.startMs > 0) {
-            (((now - state.startMs) / 60000f) * minutePx - 140f).coerceIn(0f, maxScroll)
-        } else 0f
-        scope.launch { scrollX.animateTo(target, tween(260, easing = FastOutSlowInEasing)) }
+    fun pickNowProgram(): Pair<GuideChannelDto, ProgramDto>? {
+        val nowAt = nowMs()
+        for (ch in state.channels) {
+            val progs = state.programsByChannel[ch.id].orEmpty()
+            if (progs.isEmpty()) continue
+            val airing = progs.firstOrNull { it.startMs() <= nowAt && it.endMs() > nowAt }
+            val upcoming = progs.firstOrNull { it.startMs() > nowAt }
+            val candidate = airing ?: upcoming ?: progs.firstOrNull()
+            if (candidate != null) return ch to candidate
+        }
+        return null
+    }
+
+    fun targetForProgram(program: ProgramDto, startMs: Long, endMs: Long, laneWidth: Int): Float {
+        if (startMs <= 0 || endMs <= startMs || laneWidth <= 0) return 0f
+        val total = (((endMs - startMs) / 60000f) * minutePx).roundToInt()
+        val maxS = (total - laneWidth).coerceAtLeast(0).toFloat()
+        val left = ((program.startMs() - startMs) / 60000f) * minutePx
+        val margin = with(density) { 14.dp.toPx() }
+        return (left - margin).coerceIn(0f, maxS)
     }
 
     fun restoreFocus() {
@@ -192,29 +209,19 @@ fun GuideScreen(
         }
     }
 
-    // When a new window's programs arrive, pick a sensible initial program and position the timeline.
-    LaunchedEffect(state.startMs, state.loading, state.channels, state.programsByChannel) {
-        if (!state.loading && state.startMs > 0 && state.channels.isNotEmpty() && focusedWindowStart != state.startMs) {
+    // When a new window's programs arrive (or Now is pressed), pick the current
+    // programme and scroll to its start so its title and the Now line are visible.
+    LaunchedEffect(state.startMs, state.loading, state.channels, state.programsByChannel, laneWidthPx, nowRequest) {
+        val forceNow = nowRequest > 0
+        if (!state.loading && state.startMs > 0 && laneWidthPx > 0 && (focusedWindowStart != state.startMs || forceNow)) {
             focusedWindowStart = state.startMs
-            val nowAtLoad = nowMs()
-            var pick: Pair<GuideChannelDto, ProgramDto>? = null
-            for (ch in state.channels) {
-                val progs = state.programsByChannel[ch.id].orEmpty()
-                val airing = progs.firstOrNull { it.startMs() <= nowAtLoad && it.endMs() > nowAtLoad }
-                val upcoming = progs.firstOrNull { it.startMs() > nowAtLoad }
-                val candidate = airing ?: upcoming ?: progs.firstOrNull()
-                if (candidate != null) {
-                    pick = ch to candidate
-                    break
-                }
-            }
+            val pick = pickNowProgram()
             val key = pick?.let { programKey(it.first.id, it.second) }
             initialFocusKey = key
             lastFocusedKey = key
-            val target = if (nowAtLoad in state.startMs..state.endMs) {
-                (((nowAtLoad - state.startMs) / 60000f) * minutePx - 140f).coerceIn(0f, maxScroll)
-            } else 0f
+            val target = pick?.let { targetForProgram(it.second, state.startMs, state.endMs, laneWidthPx) } ?: 0f
             runCatching { scrollX.snapTo(target) }
+            if (forceNow) nowRequest = 0
             if (key != null) {
                 delay(160)
                 focusRequesters[key]?.focusWhenReady()
@@ -260,7 +267,7 @@ fun GuideScreen(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         TvButton("Earlier", { vm.shiftWindow(-3) }, style = TvButtonStyle.Secondary, icon = Icons.Rounded.ChevronLeft)
-                        TvButton("Now", { vm.goToNow(); revealNow() }, style = TvButtonStyle.Secondary)
+                        TvButton("Now", { vm.goToNow(); nowRequest++ }, style = TvButtonStyle.Secondary)
                         TvButton("Later", { vm.shiftWindow(3) }, style = TvButtonStyle.Secondary, icon = Icons.Rounded.ChevronRight)
                         TvButton("Refresh", { vm.refresh() }, style = TvButtonStyle.Ghost, icon = Icons.Rounded.Refresh)
                     }
@@ -288,7 +295,7 @@ fun GuideScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         TvButton("Earlier", { vm.shiftWindow(-3) }, style = TvButtonStyle.Secondary, icon = Icons.Rounded.ChevronLeft)
-                        TvButton("Now", { vm.goToNow(); revealNow() }, style = TvButtonStyle.Secondary)
+                        TvButton("Now", { vm.goToNow(); nowRequest++ }, style = TvButtonStyle.Secondary)
                         TvButton("Later", { vm.shiftWindow(3) }, style = TvButtonStyle.Secondary, icon = Icons.Rounded.ChevronRight)
                         TvButton("Refresh", { vm.refresh() }, style = TvButtonStyle.Ghost, icon = Icons.Rounded.Refresh)
                     }
@@ -306,6 +313,18 @@ fun GuideScreen(
                 state.channels.isEmpty() -> EmptyState(
                     title = "No channels in the guide",
                     message = "Add channels to Dispatcharr, then refresh.",
+                    modifier = Modifier.fillMaxSize(),
+                    icon = Icons.Rounded.Star,
+                )
+                state.error != null && visibleChannels.isEmpty() -> ErrorState(
+                    message = state.error ?: "Could not load the guide.",
+                    modifier = Modifier.fillMaxSize(),
+                    onRetry = { vm.refresh() },
+                    retryFocusRequester = retryFocus,
+                )
+                visibleChannels.isEmpty() -> EmptyState(
+                    title = "No guide data in this window",
+                    message = "Your EPG source returned no programmes for these channels here. Try Refresh, or check the EPG source timezone/refresh in Dispatcharr.",
                     modifier = Modifier.fillMaxSize(),
                     icon = Icons.Rounded.Star,
                 )
@@ -363,7 +382,7 @@ fun GuideScreen(
                                 modifier = Modifier.fillMaxSize().padding(horizontal = ui.horizontalPadding),
                                 contentPadding = PaddingValues(top = 2.dp, bottom = if (ui.isCompact) 18.dp else 24.dp),
                             ) {
-                                items(state.channels, key = { it.id }) { channel ->
+                                items(visibleChannels, key = { it.id }) { channel ->
                                     val programs = state.programsByChannel[channel.id].orEmpty()
                                     GuideChannelRow(
                                         channel = channel,

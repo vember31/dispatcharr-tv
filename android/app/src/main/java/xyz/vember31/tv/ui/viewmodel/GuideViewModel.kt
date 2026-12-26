@@ -34,9 +34,7 @@ class GuideViewModel(private val api: ApiClient, private val sub: String) : View
     private val requestEpoch = AtomicInteger(0)
 
     init {
-        val now = nowMs()
-        val aligned = (now / HALF_HOUR_MS) * HALF_HOUR_MS - HALF_HOUR_MS
-        loadWindow(aligned, initial = true)
+        loadWindow(defaultStart(nowMs()), initial = true)
     }
 
     fun loadWindow(startMs: Long, initial: Boolean = false) {
@@ -148,6 +146,7 @@ class GuideViewModel(private val api: ApiClient, private val sub: String) : View
     companion object {
         const val WINDOW_MS = 6 * 60 * 60 * 1000L
         const val HALF_HOUR_MS = 30 * 60 * 1000L
-        fun defaultStart(now: Long): Long = (now / HALF_HOUR_MS) * HALF_HOUR_MS - HALF_HOUR_MS
+        /** Start of the current half-hour: the live half hour is at the left, followed by upcoming hours. */
+        fun defaultStart(now: Long): Long = (now / HALF_HOUR_MS) * HALF_HOUR_MS
     }
 }

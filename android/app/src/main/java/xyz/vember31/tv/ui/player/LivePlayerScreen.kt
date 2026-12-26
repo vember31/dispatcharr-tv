@@ -283,6 +283,15 @@ fun LivePlayerScreen(
                         })
                     },
             )
+            if (!overlayVisible && state.error == null) {
+                PlayerBackButton(
+                    onClick = onExit,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .adaptiveSafeArea()
+                        .padding(start = 12.dp, top = 12.dp),
+                )
+            }
         }
 
         // Top-left channel / programme info toast while zapping
@@ -291,8 +300,8 @@ fun LivePlayerScreen(
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.TopStart).adaptiveSafeArea().padding(
-                start = if (ui.isCompact) 12.dp else 46.dp,
-                top = if (ui.isCompact) 12.dp else 34.dp,
+                start = if (ui.isTouch) 68.dp else 46.dp,
+                top = if (ui.isTouch) 12.dp else 34.dp,
             ),
         ) {
             if (channel != null) {
@@ -346,6 +355,7 @@ fun LivePlayerScreen(
                 onRecordToggle = vm::recordOrCancelCurrentProgram,
                 onFavoriteToggle = vm::toggleFavorite,
                 onHide = { hideOverlay() },
+                onBack = onExit,
                 onPickChannel = { index ->
                     hideOverlay()
                     vm.tuneByIndex(index)
@@ -511,6 +521,7 @@ private fun LiveOverlay(
     onRecordToggle: () -> Unit,
     onFavoriteToggle: () -> Unit,
     onHide: () -> Unit,
+    onBack: () -> Unit,
     onPickChannel: (Int) -> Unit,
 ) {
     val ui = LocalDeviceUi.current
@@ -537,6 +548,8 @@ private fun LiveOverlay(
                 ),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                PlayerBackButton(onClick = onBack)
+                Spacer(Modifier.width(if (ui.isCompact) 10.dp else 14.dp))
                 LogoArtwork(
                     url = channel.logoUrl,
                     name = channel.name,

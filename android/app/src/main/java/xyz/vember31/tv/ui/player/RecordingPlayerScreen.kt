@@ -356,6 +356,7 @@ fun RecordingPlayerScreen(
                 onToggleAutoSkip = vm::toggleAutoSkip,
                 onUndoSkip = vm::undoLastSkip,
                 onHide = { hideOverlay() },
+                onBack = onExit,
             )
         }
 
@@ -512,6 +513,7 @@ private fun RecordingControlsOverlay(
     onToggleAutoSkip: () -> Unit,
     onUndoSkip: () -> Unit,
     onHide: () -> Unit,
+    onBack: () -> Unit,
 ) {
     val ui = LocalDeviceUi.current
     Box(modifier = Modifier.fillMaxSize().adaptiveSafeArea()) {
@@ -540,6 +542,8 @@ private fun RecordingControlsOverlay(
                 ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            PlayerBackButton(onClick = onBack)
+            Spacer(Modifier.width(if (ui.isCompact) 10.dp else 14.dp))
             LogoArtwork(
                 url = recording.channelLogoUrl,
                 name = recording.channelName,
