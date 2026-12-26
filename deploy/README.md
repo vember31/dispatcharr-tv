@@ -42,6 +42,7 @@ The existing `dispatcharr` API token belongs to an admin account (`duke`), which
 - `allowedUserGroups: [tv-users]` — only that group can approve a sign-in.
 - No callback URLs are needed; device flow has no redirect.
 - The operator writes the `tv-android-oidc-credentials` Secret in `media`; the BFF reads `client_id` from it. No client secret is used.
+- **Do not put Traefik `error-pages` on the Pocket ID IngressRoute.** RFC 8628 device-flow polling expects `400 {"error":"authorization_pending"}` / `"slow_down"` JSON; the HTML error-pages middleware rewrites those responses and the app fails with a bare `400` after approving. Use the CrowdSec + Cloudflare allowlist chain without error-pages (`networking-external-api` in home-ops) instead of `external-with-errors`.
 
 ## 3. Dispatcharr
 
