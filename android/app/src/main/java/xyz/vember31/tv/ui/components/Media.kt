@@ -18,7 +18,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,6 +38,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
@@ -51,22 +54,27 @@ fun PosterArtwork(
     monogramSize: Int = 34,
 ) {
     val accent = TvColors.AccentPalette[abs((title.hashCode()) % TvColors.AccentPalette.size)]
+    var failed by remember(url) { mutableStateOf(false) }
+    val hasArtwork = !url.isNullOrBlank()
     Box(
         modifier = modifier
             .clip(shape)
             .background(Brush.linearGradient(listOf(accent.copy(alpha = 0.42f), TvColors.SurfaceElevated, TvColors.Surface))),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = monogram(title),
-            color = Color.White.copy(alpha = 0.72f),
-            style = MaterialTheme.typography.headlineMedium.copy(fontSize = monogramSize.sp, fontWeight = FontWeight.Bold),
-        )
-        if (!url.isNullOrBlank()) {
+        if (!hasArtwork || failed) {
+            Text(
+                text = monogram(title),
+                color = Color.White.copy(alpha = 0.72f),
+                style = MaterialTheme.typography.headlineMedium.copy(fontSize = monogramSize.sp, fontWeight = FontWeight.Bold),
+            )
+        }
+        if (hasArtwork) {
             AsyncImage(
                 model = url,
                 contentDescription = title,
                 contentScale = ContentScale.Crop,
+                onState = { state -> failed = state is AsyncImagePainter.State.Error },
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -83,13 +91,18 @@ fun LogoArtwork(
     showMonogram: Boolean = true,
 ) {
     val accent = TvColors.AccentPalette[abs((name.hashCode()) % TvColors.AccentPalette.size)]
+    var failed by remember(url) { mutableStateOf(false) }
+    val hasLogo = !url.isNullOrBlank()
     Box(
         modifier = modifier
             .clip(shape)
             .background(Color.White.copy(alpha = 0.06f)),
         contentAlignment = Alignment.Center,
     ) {
-        if (showMonogram) {
+        // Only fall back to generated initials when there is no logo URL or
+        // the image failed to load. Never paint initials behind a real logo:
+        // transparent PNGs would otherwise show the letters through them.
+        if (showMonogram && (!hasLogo || failed)) {
             Text(
                 text = initials(name),
                 color = accent,
@@ -98,11 +111,12 @@ fun LogoArtwork(
                 textAlign = TextAlign.Center,
             )
         }
-        if (!url.isNullOrBlank()) {
+        if (hasLogo) {
             AsyncImage(
                 model = url,
                 contentDescription = name,
                 contentScale = ContentScale.Fit,
+                onState = { state -> failed = state is AsyncImagePainter.State.Error },
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),
