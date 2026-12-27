@@ -167,6 +167,7 @@ fun MainShell(appVm: AppViewModel, onSwitchProfile: () -> Unit, onSignOut: () ->
                         onOpenRecording = { id -> player = PlayerRequest.Recording(id, false) },
                         onOpenRecordingDetail = { detailId = it },
                         onOpenGuide = { switchTab(MainTab.Guide) },
+                        onOpenRecordings = { switchTab(MainTab.Recordings) },
                         onOpenDetail = { detailId = it },
                         onSwitchProfile = onSwitchProfile,
                         onSignOut = onSignOut,
@@ -214,6 +215,7 @@ private fun MainTabContent(
     onOpenDetail: (Int) -> Unit,
     onSwitchProfile: () -> Unit,
     onSignOut: () -> Unit,
+    onOpenRecordings: () -> Unit,
 ) {
     when (tab) {
         MainTab.Home -> HomeScreen(
@@ -224,6 +226,8 @@ private fun MainTabContent(
             onOpenRecording = onOpenRecording,
             onOpenRecordingDetail = onOpenRecordingDetail,
             onOpenGuide = onOpenGuide,
+            onOpenRecordings = onOpenRecordings,
+            onSwitchProfile = onSwitchProfile,
         )
         MainTab.Guide -> GuideScreen(
             vm = guideVm,

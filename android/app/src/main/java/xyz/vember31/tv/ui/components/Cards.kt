@@ -47,6 +47,8 @@ import xyz.vember31.tv.data.episodeLabel
 import xyz.vember31.tv.data.hasSkipMarkers
 import xyz.vember31.tv.data.inProgressFraction
 import xyz.vember31.tv.data.nowMs
+import xyz.vember31.tv.data.positionLabel
+import xyz.vember31.tv.data.progressFraction
 import xyz.vember31.tv.data.progressAt
 import xyz.vember31.tv.data.progressFraction
 import xyz.vember31.tv.data.resumePositionMs
@@ -92,7 +94,7 @@ fun LiveChannelCard(
     FocusableCard(
         onClick = onClick,
         onClickLong = onClickLong,
-        modifier = modifier.width(if (compact) 164.dp else 204.dp).height(if (compact) 176.dp else 200.dp),
+        modifier = modifier.width(if (compact) 164.dp else 204.dp).height(if (compact) 184.dp else 204.dp),
         shape = RoundedCornerShape(20.dp),
         focusedScale = 1.06f,
         background = TvColors.Surface,
@@ -142,7 +144,16 @@ fun LiveChannelCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.weight(1f))
-                ProgressBar(fraction = nowProgram.progressAt(now), modifier = Modifier.fillMaxWidth())
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ProgressBar(fraction = nowProgram.progressAt(now), modifier = Modifier.weight(1f))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "${(0L).durationLabel((nowProgram.endMs() - now).coerceAtLeast(0))} left",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TvColors.TextMuted,
+                        maxLines = 1,
+                    )
+                }
             } else {
                 Text(
                     if (channel.epgAvailable) "No guide data" else "Live channel",
@@ -228,14 +239,20 @@ fun RecordingLandscapeCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(2.dp))
+                val resume = recording.resumePositionMs()
                 Text(
                     when {
                         recording.isInProgress -> "Recording now · started ${recording.startMs().let { it.clockLabel() }}"
                         recording.isScheduled() -> recording.startMs().let { xyz.vember31.tv.data.dayTimeLabel(it) }
+                        resume != null -> {
+                            val total = recording.progress?.durationMs?.takeIf { it > 0 } ?: recording.durationMs()
+                            val left = (total - resume).coerceAtLeast(0)
+                            "Resume at ${resume.positionLabel()} · ${(0L).durationLabel(left)} left"
+                        }
                         else -> "${recording.startMs().let { xyz.vember31.tv.data.dayTimeLabel(it) }} · ${recording.durationMs().let { d -> (0L).durationLabel(d) }}"
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = TvColors.TextMuted,
+                    color = if (resume != null) TvColors.PrimaryBright else TvColors.TextMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
