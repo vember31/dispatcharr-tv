@@ -2,14 +2,12 @@ package xyz.vember31.tv.ui.screens
 
 import xyz.vember31.tv.ui.components.focusWhenReady
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,8 +55,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -71,7 +67,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import xyz.vember31.tv.data.GuideChannelDto
@@ -139,7 +134,8 @@ fun GuideScreen(
         else -> 132.dp
     }
     val scope = rememberCoroutineScope()
-    val scrollX = remember { Animatable(0f) }
+    val scrollState = rememberScrollState()
+    var pendingScrollPx by remember { mutableIntStateOf(-1) }
     var laneWidthPx by remember { mutableIntStateOf(0) }
     val focusRequesters = remember { mutableMapOf<String, FocusRequester>() }
     var initialFocusKey by remember { mutableStateOf<String?>(null) }
@@ -163,14 +159,14 @@ fun GuideScreen(
         if (laneWidthPx <= 0 || state.startMs <= 0L) return
         val left = ((p.startMs() - state.startMs) / 60000f) * minutePx
         val right = ((p.endMs() - state.startMs) / 60000f) * minutePx
-        val current = scrollX.value
+        val current = scrollState.value.toFloat()
         val margin = 120f
         var target = current
         if (left < current + margin) target = left - margin
         else if (right > current + laneWidthPx - margin) target = right - laneWidthPx + margin
         target = target.coerceIn(0f, maxScroll)
         if (abs(target - current) > 2f) {
-            scope.launch { scrollX.animateTo(target, tween(240, easing = FastOutSlowInEasing)) }
+            scope.launch { scrollState.animateScrollTo(target.roundToInt(), tween(240, easing = FastOutSlowInEasing)) }
         }
     }
 
@@ -215,7 +211,8 @@ fun GuideScreen(
     }
 
     LaunchedEffect(focusSignal) {
-        vm.refresh()
+        val targetStart = GuideViewModel.defaultStart(nowMs())
+        if (vm.state.value.startMs != targetStart) vm.goToNow() else vm.refresh()
         val key = lastFocusedKey ?: initialFocusKey
         if (key != null) {
             delay(110)
@@ -236,8 +233,8 @@ fun GuideScreen(
             val key = pick?.let { programKey(it.first.id, it.second) }
             initialFocusKey = key
             lastFocusedKey = key
-            val target = if (forceNow) 0f else pick?.let { targetForProgram(it.second, state.startMs, state.endMs, laneWidthPx) } ?: 0f
-            runCatching { scrollX.snapTo(target) }
+            val target = if (forceNow) 0 else (pick?.let { targetForProgram(it.second, state.startMs, state.endMs, laneWidthPx) } ?: 0f).roundToInt()
+            pendingScrollPx = target
             if (forceNow) nowRequest = 0
             if (key != null) {
                 delay(160)
@@ -246,9 +243,17 @@ fun GuideScreen(
         }
     }
 
+    // Apply pending programmatic scrolls once the shared horizontal ScrollState has measured its range.
+    LaunchedEffect(pendingScrollPx, scrollState.maxValue, laneWidthPx) {
+        val target = pendingScrollPx
+        if (target >= 0 && laneWidthPx > 0 && (scrollState.maxValue > 0 || maxScroll <= 0f)) {
+            runCatching { scrollState.scrollTo(target.coerceIn(0, maxScroll.toInt())) }
+            pendingScrollPx = -1
+        }
+    }
+
     LaunchedEffect(laneWidthPx, state.startMs, state.endMs) {
-        val current = scrollX.value
-        if (current > maxScroll) runCatching { scrollX.snapTo(maxScroll) }
+        if (scrollState.value > maxScroll) runCatching { scrollState.scrollTo(maxScroll.toInt()) }
     }
 
     LaunchedEffect(toast) {
@@ -349,48 +354,7 @@ fun GuideScreen(
                     icon = Icons.Rounded.Star,
                 )
                 else -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .then(
-                                if (ui.isTouch) {
-                                    Modifier.pointerInput(maxScroll) {
-                                        awaitEachGesture {
-                                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                                            var lastX = down.position.x
-                                            var dragging = false
-                                            var dragTarget = scrollX.value
-                                            while (true) {
-                                                val event = awaitPointerEvent(PointerEventPass.Initial)
-                                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                                if (!change.pressed) break
-                                                val dx = change.position.x - lastX
-                                                lastX = change.position.x
-                                                if (!dragging) {
-                                                    val totalDx = abs(change.position.x - down.position.x)
-                                                    val totalDy = abs(change.position.y - down.position.y)
-                                                    if (totalDy >= viewConfiguration.touchSlop && totalDy > totalDx) {
-                                                        // Vertical scroll wins; never consume or fight the LazyColumn.
-                                                        break
-                                                    }
-                                                    if (totalDx >= viewConfiguration.touchSlop && totalDx > totalDy) {
-                                                        dragging = true
-                                                        dragTarget = scrollX.value
-                                                    }
-                                                }
-                                                if (dragging) {
-                                                    change.consume()
-                                                    dragTarget = (dragTarget - dx).coerceIn(0f, maxScroll)
-                                                    scope.launch(start = CoroutineStart.UNDISPATCHED) { scrollX.snapTo(dragTarget) }
-                                                }
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    Modifier
-                                },
-                            ),
-                    ) {
+                    Box(modifier = Modifier.fillMaxSize()) {
                         Column(modifier = Modifier.fillMaxSize()) {
                             Box(
                                 modifier = Modifier
@@ -405,13 +369,13 @@ fun GuideScreen(
                                             .weight(1f)
                                             .fillMaxHeight()
                                             .clipToBounds()
-                                            .onSizeChanged { laneWidthPx = it.width },
+                                            .onSizeChanged { laneWidthPx = it.width }
+                                            .horizontalScroll(scrollState),
                                     ) {
                                         TimelineHeader(
                                             startMs = state.startMs,
                                             endMs = state.endMs,
                                             minutePx = minutePx,
-                                            scrollX = scrollX,
                                             totalWidthPx = totalWidthPx,
                                             now = now,
                                         )
@@ -431,7 +395,7 @@ fun GuideScreen(
                                         startMs = state.startMs,
                                         endMs = state.endMs,
                                         minutePx = minutePx,
-                                        scrollX = scrollX,
+                                        scrollState = scrollState,
                                         totalWidthPx = totalWidthPx,
                                         now = now,
                                         channelColWidth = channelColWidth,
@@ -506,7 +470,7 @@ private fun GuideChannelRow(
     startMs: Long,
     endMs: Long,
     minutePx: Float,
-    scrollX: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    scrollState: ScrollState,
     totalWidthPx: Int,
     now: Long,
     channelColWidth: androidx.compose.ui.unit.Dp,
@@ -563,7 +527,7 @@ private fun GuideChannelRow(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .clipToBounds(),
+                .horizontalScroll(scrollState),
         ) {
             if (programs.isNotEmpty() && startMs > 0) {
                 ProgramLane(
@@ -572,7 +536,6 @@ private fun GuideChannelRow(
                     startMs = startMs,
                     endMs = endMs,
                     minutePx = minutePx,
-                    scrollX = scrollX,
                     totalWidthPx = totalWidthPx,
                     now = now,
                     focusRequesters = focusRequesters,
@@ -593,7 +556,6 @@ private fun ProgramLane(
     startMs: Long,
     endMs: Long,
     minutePx: Float,
-    scrollX: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
     totalWidthPx: Int,
     now: Long,
     focusRequesters: MutableMap<String, FocusRequester>,
@@ -636,7 +598,6 @@ private fun ProgramLane(
                 )
             }
         },
-        modifier = Modifier.offset { IntOffset(-scrollX.value.roundToInt(), 0) },
     ) { measurables, _ ->
         val xs = IntArray(programs.size)
         val ws = IntArray(programs.size)
@@ -767,7 +728,6 @@ private fun TimelineHeader(
     startMs: Long,
     endMs: Long,
     minutePx: Float,
-    scrollX: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
     totalWidthPx: Int,
     now: Long,
 ) {
@@ -791,9 +751,8 @@ private fun TimelineHeader(
         }
         list
     }
-    Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
-        Layout(
-            content = {
+    Layout(
+        content = {
                 ticks.forEach { (_, label) ->
                     Text(
                         text = label,
@@ -817,11 +776,10 @@ private fun TimelineHeader(
                     )
                 }
             },
-            modifier = Modifier.offset { IntOffset(-scrollX.value.roundToInt(), 0) },
-        ) { measurables, constraints ->
+    ) { measurables, constraints ->
             val tickCount = ticks.size
             val xs = ticks.map { ((it.first - startMs) / 60000f * minutePx).roundToInt() + 8 }
-            val headerHeight = if (constraints.hasBoundedHeight) constraints.maxHeight else 0
+            val headerHeight = if (constraints.hasBoundedHeight) constraints.maxHeight else with(density) { 36.dp.roundToPx() }
             val placeables = measurables.mapIndexed { i, m ->
                 when {
                     i < tickCount -> m.measure(Constraints())
@@ -844,7 +802,6 @@ private fun TimelineHeader(
                     }
                 }
             }
-        }
     }
 }
 
