@@ -62,6 +62,8 @@ The existing `dispatcharr` API token belongs to an admin account (`duke`), which
 
    The NFS export must be writable by the Dispatcharr container UID. Plex already mounts this claim at `/media/recordings`; Silo sees it under `/media/recordings` through `nfs-omv-media`.
 
+   In modular mode the celery container runs FFmpeg against a hardcoded compose hostname `web:9191`, which does not resolve in Kubernetes and fails with `rc=251` / `no_stream_data`. Set `DISPATCHARR_INTERNAL_TS_BASE_URL: http://127.0.0.1:9191` on the Dispatcharr containers (web and celery share the pod network namespace). Also run celery as UID/GID 1000 (the same UID as the web container's `dispatch` user) so files created on the NFS recordings share are owned by 1000 and can be deleted/cleaned up by the web container; otherwise NFS root squash writes them as `nobody` and deletes fail with `Permission denied`.
+
 2. **DVR settings** (Dispatcharr UI → Settings → DVR):
    - Enable **Comskip**. Use **Mark** mode so the original file is preserved and an `.edl` is written beside it. The BFF reads that `.edl` and the app skips the breaks; if you prefer permanent removal, **Cut** mode also works (no markers will exist).
    - Set **Start early** / **End late** padding (e.g. 1 / 5 minutes).
