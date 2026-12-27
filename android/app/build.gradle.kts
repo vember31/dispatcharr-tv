@@ -5,7 +5,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
-val appVersionName: String = (project.findProperty("appVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "0.4.0"
+val appVersionName: String = (project.findProperty("appVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "0.4.1"
 val appVersionCode: Int = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: run {
     val parts = appVersionName.substringBefore("-").split(".").mapNotNull { it.toIntOrNull() }
     if (parts.size >= 3) parts[0] * 10000 + parts[1] * 100 + parts[2] else 1

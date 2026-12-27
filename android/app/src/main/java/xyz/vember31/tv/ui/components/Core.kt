@@ -88,10 +88,9 @@ fun FocusableCard(
     onUnfocused: (() -> Unit)? = null,
     content: @Composable BoxScope.(focused: Boolean) -> Unit,
 ) {
-    val isTv = LocalDeviceUi.current.isTv
     val haptics = LocalHapticFeedback.current
     var focused by remember { mutableStateOf(false) }
-    val visualFocused = focused && enabled && isTv
+    val visualFocused = focused && enabled
     val scale by animateFloatAsState(
         targetValue = if (visualFocused) focusedScale else 1f,
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
@@ -125,8 +124,10 @@ fun FocusableCard(
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .then(
                 if (enabled) {
+                    // Compose focus modifiers are ordered: onFocusChanged and
+                    // onKeyEvent must precede focusable() to observe/handle the
+                    // focus target created by focusable().
                     Modifier
-                        .focusable()
                         .onFocusChanged {
                             if (it.isFocused != focused) {
                                 focused = it.isFocused
@@ -141,6 +142,7 @@ fun FocusableCard(
                                 true
                             } else false
                         }
+                        .focusable()
                         .pointerInput(enabled) {
                             detectTapGestures(
                                 onTap = { onClick() },

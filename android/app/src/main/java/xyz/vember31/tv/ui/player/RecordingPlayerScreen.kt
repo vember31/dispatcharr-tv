@@ -209,7 +209,6 @@ fun RecordingPlayerScreen(
             .fillMaxSize()
             .background(Color.Black)
             .focusRequester(rootFocus)
-            .focusable()
             .onPreviewKeyEvent { event ->
                 val down = event.type == KeyEventType.KeyDown
                 if (state.error != null) return@onPreviewKeyEvent false
@@ -246,7 +245,8 @@ fun RecordingPlayerScreen(
                         else -> false
                     }
                 }
-            },
+            }
+            .focusable(),
     ) {
         AndroidView(
             factory = { ctx ->
