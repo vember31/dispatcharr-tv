@@ -98,6 +98,8 @@ Copy `kubernetes/apps/media/tv/` and `kubernetes/apps/networking/traefik/middlew
 - The `tv-android` OIDC client needs the `tv-users` group CR first (handled by the dependency).
 - After reconcile, verify:
 
+*(The BFF runs its Postgres migrations automatically on startup, including `0002_comskip_runs.sql`.)*
+
 ```bash
 kubectl -n media get pods,svc,ingress,externalsecret,secret -l app.kubernetes.io/name=tv
 kubectl -n flux-system get kustomization tv

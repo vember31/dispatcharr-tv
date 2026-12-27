@@ -26,6 +26,7 @@ import xyz.vember31.tv.ui.DeviceMode
 import xyz.vember31.tv.data.MarkerDto
 import xyz.vember31.tv.data.RecordingDto
 import xyz.vember31.tv.data.durationMs
+import xyz.vember31.tv.data.effectivePhase
 import xyz.vember31.tv.data.findCommercialSkip
 import xyz.vember31.tv.data.nowMs
 import xyz.vember31.tv.data.resumePositionMs
@@ -139,6 +140,7 @@ class RecordingPlayerViewModel(
     private var lastSavedPosition = -10_000L
     private var startPositionMs = 0L
     private var seekToBeginningOnReady = false
+    private var comskipWatchJob: Job? = null
 
     init {
         _state.update { it.copy(autoSkip = settings.settings.value.autoSkipCommercials) }
@@ -153,9 +155,42 @@ class RecordingPlayerViewModel(
         else -> "Playback failed${error.cause?.message?.let { ": $it" } ?: ""}"
     }
 
+    private fun comskipActive(rec: RecordingDto): Boolean {
+        val cs = rec.comskip ?: return false
+        return cs.phase == "queued" || cs.phase == "running" || cs.status == "queued" || cs.status == "running"
+    }
+
+    private fun startComskipWatch(rec: RecordingDto) {
+        comskipWatchJob?.cancel()
+        if (!comskipActive(rec)) return
+        comskipWatchJob = viewModelScope.launch {
+            while (isActive) {
+                delay(2_000)
+                val fresh = try {
+                    api.recording(sub, recordingId)
+                } catch (_: Exception) {
+                    continue
+                }
+                markers = fresh.comskip?.markers.orEmpty().sortedBy { it.startMs }
+                _state.update { it.copy(recording = fresh) }
+                if (!comskipActive(fresh)) {
+                    val cs = fresh.comskip
+                    val msg = when {
+                        cs?.markers?.isNotEmpty() == true -> "Commercial markers ready"
+                        cs?.effectivePhase == "error" -> "Comskip failed"
+                        else -> null
+                    }
+                    if (msg != null) _state.update { it.copy(message = msg) }
+                    break
+                }
+            }
+        }
+    }
+
     private fun startPlayback() {
         loadJob?.cancel()
         monitorJob?.cancel()
+        comskipWatchJob?.cancel()
         loadJob = viewModelScope.launch {
             _state.update { it.copy(loading = true, tuning = true, error = null, buffering = true) }
             player.stop()
@@ -181,6 +216,7 @@ class RecordingPlayerViewModel(
                     positionMs = startPositionMs,
                 )
             }
+            startComskipWatch(rec)
             try {
                 val play = api.playRecording(sub, recordingId)
                 val item = MediaItem.Builder()
@@ -325,6 +361,7 @@ class RecordingPlayerViewModel(
         monitorJob?.cancel()
         skipNoticeJob?.cancel()
         loadJob?.cancel()
+        comskipWatchJob?.cancel()
         viewModelScope.cancel()
         player.release()
     }

@@ -49,6 +49,40 @@ fun RecordingDto.resumePositionMs(): Long? {
 }
 fun RecordingDto.hasSkipMarkers(): Boolean = comskip?.let { it.mode == "mark" && it.markers.isNotEmpty() } == true
 
+/** True while the BFF reports a queued or actively evaluating comskip run. */
+val ComskipDto.isActive: Boolean
+    get() = phase == "queued" || phase == "running" || status == "queued" || status == "running"
+
+val ComskipDto.isNotRun: Boolean
+    get() = phase == "not_run" || (phase.isBlank() && status.isBlank() && markers.isEmpty())
+
+val ComskipDto.effectivePhase: String
+    get() = when {
+        phase.isNotBlank() -> phase
+        status == "completed" && skipped -> "skipped"
+        status.isNotBlank() -> status
+        else -> "not_run"
+    }
+
+fun ComskipDto.lastRunMs(): Long? = (lastRunAt ?: finishedAt)?.epochMs()?.takeIf { it > 0 }
+
+fun ComskipDto.triggerLabel(): String = when (trigger) {
+    "manual" -> "Manual run"
+    "auto" -> "Automatic after recording"
+    else -> ""
+}
+
+fun ComskipDto.reasonLabel(): String = when {
+    reason.isBlank() -> ""
+    reason == "comskip_not_installed" || reason.startsWith("comskip_not_installed") -> "Comskip is not installed on the Dispatcharr server."
+    reason == "no_commercials" || reason == "no_commercials_detected" -> "No commercials were detected in this recording."
+    reason == "comskip_failed" || reason.startsWith("comskip_failed") -> "Comskip failed while analysing the recording."
+    reason == "edl_not_found" -> "Comskip finished without producing an EDL marker file."
+    reason == "duration_unknown" -> "Could not determine the recording duration."
+    reason == "timed_out" -> "Comskip did not finish in time."
+    else -> reason.replace('_', ' ')
+}
+
 /** Progress through a live in-progress recording from wall-clock time. */
 fun RecordingDto.inProgressFraction(now: Long = nowMs()): Float {
     val s = startMs()

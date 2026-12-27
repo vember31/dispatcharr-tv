@@ -46,6 +46,7 @@ import xyz.vember31.tv.data.startMs
 import xyz.vember31.tv.data.episodeLabel
 import xyz.vember31.tv.data.hasSkipMarkers
 import xyz.vember31.tv.data.inProgressFraction
+import xyz.vember31.tv.data.isActive
 import xyz.vember31.tv.data.nowMs
 import xyz.vember31.tv.data.positionLabel
 import xyz.vember31.tv.data.progressFraction
@@ -267,6 +268,7 @@ fun RecordingStateOverlay(recording: RecordingDto, modifier: Modifier = Modifier
         when {
             recording.isInProgress -> Tag("REC", color = TvColors.Live, icon = Icons.Rounded.FiberManualRecord)
             recording.isScheduled() -> Tag("Scheduled", color = TvColors.Secondary, icon = Icons.Rounded.Schedule)
+            recording.comskip?.isActive == true -> Tag("Comskip…", color = TvColors.Primary)
             recording.hasSkipMarkers() -> Tag("Ad-skip", color = TvColors.Success)
             recording.status == "interrupted" -> Tag("Partial", color = TvColors.Secondary)
             else -> Unit

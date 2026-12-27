@@ -174,6 +174,7 @@ func (s *Server) handleDeleteRecording(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.store.DeleteRecordingOwner(r.Context(), id)
 	_ = s.store.DeleteWatchProgressForRecording(r.Context(), id)
+	_ = s.store.DeleteComskipRun(r.Context(), id)
 	s.cache.Incr(r.Context(), "tv:ver:rec")
 	s.audit(r, viewer, "recording_delete", "recording", strconv.Itoa(id), nil)
 	w.WriteHeader(http.StatusNoContent)
@@ -235,16 +236,42 @@ func (s *Server) handleRunComskip(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_recording", "invalid recording id")
 		return
 	}
-	if _, allowed := s.loadRecordingForManage(r.Context(), r, viewer, id); !allowed {
+	rec, allowed := s.loadRecordingForManage(r.Context(), r, viewer, id)
+	if !allowed {
 		writeError(w, http.StatusForbidden, "forbidden", "only the recording owner or an admin can run comskip")
+		return
+	}
+	// Dispatcharr's comskip task returns "already_processed" for recordings
+	// whose custom_properties.comskip.status is already completed, so don't
+	// pretend to queue a run that will be ignored.
+	if cs := cpMapField(cpMap(rec), "comskip"); cs != nil && cpString(cs, "status") == "completed" {
+		writeError(w, http.StatusConflict, "already_completed", "Comskip has already completed for this recording")
 		return
 	}
 	if err := s.ds.RunComskip(r.Context(), id); err != nil {
 		s.upstreamHTTPError(w, err, "run comskip")
 		return
 	}
+	now := time.Now().UTC()
+	run, err := s.store.UpsertComskipRun(r.Context(), store.ComskipRun{
+		RecordingID: id,
+		Trigger:     "manual",
+		Status:      "queued",
+		RequestedBy: viewer.Sub,
+		QueuedAt:    now,
+		Detail:      map[string]any{},
+	})
+	if err != nil {
+		s.logger.Warn("persist comskip queue", "error", err, "recording", id)
+	}
+	s.cache.Incr(r.Context(), "tv:ver:rec")
 	s.audit(r, viewer, "recording_comskip", "recording", strconv.Itoa(id), nil)
-	writeJSON(w, http.StatusOK, map[string]any{"success": true, "queued": true})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"success":   true,
+		"queued":    true,
+		"phase":     run.Status,
+		"queued_at": run.QueuedAt,
+	})
 }
 
 func (s *Server) handleRecordingPlay(w http.ResponseWriter, r *http.Request) {

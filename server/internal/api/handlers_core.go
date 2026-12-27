@@ -45,7 +45,36 @@ func (s *Server) handleDispatcharrWebhook(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusUnauthorized, "unauthorized", "invalid webhook token")
 		return
 	}
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 64*1024))
+	var payload map[string]any
+	_ = json.Unmarshal(body, &payload)
 	event := strings.ToLower(strings.TrimSpace(r.Header.Get("X-Dispatcharr-Event")))
+	if event == "" {
+		event = strings.ToLower(strings.TrimSpace(cpString(payload, "event")))
+	}
+	outcome := strings.ToLower(strings.TrimSpace(cpString(payload, "outcome")))
+	if event == "" && outcome != "" && cpIntPtr(payload, "recording_id") != nil {
+		event = "recording_end"
+	}
+	if strings.Contains(event, "recording_end") {
+		if recID := cpIntPtr(payload, "recording_id"); recID != nil && *recID > 0 {
+			dvr := s.dvrSettings(r.Context())
+			if dvr.ComskipEnabled {
+				if existing, ok, _ := s.store.GetComskipRun(r.Context(), *recID); !ok || !existing.Active() {
+					now := time.Now().UTC()
+					if _, err := s.store.UpsertComskipRun(r.Context(), store.ComskipRun{
+						RecordingID: *recID,
+						Trigger:     "auto",
+						Status:      "queued",
+						QueuedAt:    now,
+						Detail:      map[string]any{"outcome": outcome},
+					}); err != nil {
+						s.logger.Warn("queue auto comskip run", "error", err, "recording", *recID)
+					}
+				}
+			}
+		}
+	}
 	bumpEPG, bumpRec := false, false
 	switch {
 	case event == "":
@@ -63,7 +92,6 @@ func (s *Server) handleDispatcharrWebhook(w http.ResponseWriter, r *http.Request
 	if bumpRec {
 		s.cache.Incr(r.Context(), "tv:ver:rec")
 	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, 64*1024))
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "event": event})
 }
 

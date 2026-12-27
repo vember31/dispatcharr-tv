@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Marker is a commercial break in milliseconds, as produced from a comskip
@@ -67,44 +68,87 @@ func ParseEDL(r io.Reader) ([]Marker, error) {
 // server-side path and custom_properties.comskip.edl is the EDL basename
 // next to the final recording file. Only mark-mode recordings have an EDL.
 func MarkersFromRecording(root, prefix string, cp map[string]any) []Marker {
+	markers, _ := MarkersAndModTime(root, prefix, cp)
+	return markers
+}
+
+// MarkersAndModTime parses the comskip EDL sidecar and returns its modification
+// time (when available), which is the closest Dispatcharr exposes to a comskip
+// completion timestamp.
+func MarkersAndModTime(root, prefix string, cp map[string]any) ([]Marker, time.Time) {
 	comskip, _ := cp["comskip"].(map[string]any)
 	if comskip == nil {
-		return []Marker{}
+		return []Marker{}, time.Time{}
 	}
 	edlName, _ := comskip["edl"].(string)
 	if edlName == "" || strings.ContainsAny(edlName, `/\`) {
-		return []Marker{}
+		return []Marker{}, time.Time{}
 	}
 	filePath, _ := cp["file_path"].(string)
 	if filePath == "" {
-		return []Marker{}
+		return []Marker{}, time.Time{}
 	}
+	candidate, ok := resolveRecordingPath(root, prefix, filePath, edlName)
+	if !ok {
+		return []Marker{}, time.Time{}
+	}
+	f, err := os.Open(candidate)
+	if err != nil {
+		return []Marker{}, time.Time{}
+	}
+	defer f.Close()
+	var mod time.Time
+	if st, statErr := f.Stat(); statErr == nil {
+		mod = st.ModTime().UTC()
+	}
+	markers, err := ParseEDL(f)
+	if err != nil {
+		return []Marker{}, mod
+	}
+	return markers, mod
+}
+
+// FileModTime returns the modification time of the recording file resolved from
+// custom_properties.file_path, if it exists under the mounted recordings root.
+func FileModTime(root, prefix string, cp map[string]any) time.Time {
+	filePath, _ := cp["file_path"].(string)
+	if filePath == "" {
+		return time.Time{}
+	}
+	candidate, ok := resolveRecordingPath(root, prefix, filePath, "")
+	if !ok {
+		return time.Time{}
+	}
+	st, err := os.Stat(candidate)
+	if err != nil {
+		return time.Time{}
+	}
+	return st.ModTime().UTC()
+}
+
+func resolveRecordingPath(root, prefix, filePath, sibling string) (string, bool) {
 	prefix = strings.TrimRight(prefix, "/")
-	if !strings.HasPrefix(filePath, prefix+"/") {
-		return []Marker{}
+	if filePath == "" || !strings.HasPrefix(filePath, prefix+"/") {
+		return "", false
 	}
 	rel := strings.TrimPrefix(filePath, prefix+"/")
 	relDir := path.Dir(rel)
-	candidate := filepath.Join(root, filepath.FromSlash(relDir), edlName)
+	candidate := filepath.Join(root, filepath.FromSlash(relDir))
+	if sibling != "" {
+		candidate = filepath.Join(candidate, sibling)
+	} else {
+		candidate = filepath.Join(root, filepath.FromSlash(rel))
+	}
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
-		return []Marker{}
+		return "", false
 	}
 	absCandidate, err := filepath.Abs(candidate)
 	if err != nil {
-		return []Marker{}
+		return "", false
 	}
 	if absCandidate != absRoot && !strings.HasPrefix(absCandidate, absRoot+string(os.PathSeparator)) {
-		return []Marker{}
+		return "", false
 	}
-	f, err := os.Open(absCandidate)
-	if err != nil {
-		return []Marker{}
-	}
-	defer f.Close()
-	markers, err := ParseEDL(f)
-	if err != nil {
-		return []Marker{}
-	}
-	return markers
+	return absCandidate, true
 }

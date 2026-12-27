@@ -290,6 +290,25 @@ func (c *Client) RunComskip(ctx context.Context, id int) error {
 	return c.doJSON(ctx, http.MethodPost, fmt.Sprintf("/api/channels/recordings/%d/comskip/", id), nil, nil, nil)
 }
 
+// DVRSettings reads the DVR settings entry (comskip enabled/mode) from Dispatcharr.
+func (c *Client) DVRSettings(ctx context.Context) (DVRSettings, error) {
+	var out DVRSettings
+	var settings []coreSetting
+	if err := c.doJSON(ctx, http.MethodGet, "/api/core/settings/", nil, nil, &settings); err != nil {
+		return out, err
+	}
+	for _, item := range settings {
+		if item.Key != "dvr_settings" || len(item.Value) == 0 {
+			continue
+		}
+		if err := json.Unmarshal(item.Value, &out); err != nil {
+			return DVRSettings{}, err
+		}
+		return out, nil
+	}
+	return out, nil
+}
+
 func (c *Client) SeriesRules(ctx context.Context) ([]SeriesRule, error) {
 	var resp seriesRulesResponse
 	if err := c.doJSON(ctx, http.MethodGet, "/api/channels/series-rules/", nil, nil, &resp); err != nil {

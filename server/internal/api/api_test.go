@@ -114,6 +114,10 @@ func (f *fakeDispatcharr) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, []map[string]any{{"id": 1, "name": "Guide", "source_type": "xmltv"}})
 	case r.Method == http.MethodGet && p == "/api/core/outputprofiles/":
 		writeJSON(w, http.StatusOK, []map[string]any{{"id": 1, "name": "AAC", "command": "ffmpeg", "parameters": "-i pipe:0", "is_active": true, "locked": false}})
+	case r.Method == http.MethodGet && p == "/api/core/settings/":
+		writeJSON(w, http.StatusOK, []map[string]any{
+			{"key": "dvr_settings", "value": map[string]any{"comskip_enabled": true, "comskip_mode": "mark", "comskip_hw_accel": "none"}},
+		})
 	case r.Method == http.MethodGet && p == "/api/epg/grid/":
 		f.mu.Lock()
 		f.gridRequests++
@@ -247,6 +251,23 @@ func (f *fakeDispatcharr) handleRecordings(w http.ResponseWriter, r *http.Reques
 				return
 			}
 			w.WriteHeader(http.StatusNoContent)
+		case http.MethodPatch, http.MethodPut:
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			f.mu.Lock()
+			rec, ok := f.recordings[id]
+			if ok {
+				if cp, has := body["custom_properties"].(map[string]any); has {
+					rec.CustomProperties = cp
+					f.recordings[id] = rec
+				}
+			}
+			f.mu.Unlock()
+			if !ok {
+				writeJSON(w, http.StatusNotFound, map[string]any{"detail": "not found"})
+				return
+			}
+			writeJSON(w, http.StatusOK, rec)
 		}
 		return
 	}
@@ -1071,5 +1092,101 @@ func TestWebhookInvalidationAndLogos(t *testing.T) {
 		if ch.ID == 2 && ch.LogoURL != "" {
 			t.Fatalf("expected no logo_url for channel without logo, got %q", ch.LogoURL)
 		}
+	}
+}
+
+func TestComskipRunLifecycle(t *testing.T) {
+	env := newTestEnv(t)
+	alice := env.newUser("user-a", "Alice", true)
+
+	// Completed comskip cannot be re-queued through Dispatcharr's API.
+	resp, data := doReq(t, http.MethodPost, alice.URL+"/api/v1/recordings/2/comskip", "dev", nil)
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("expected 409 for completed comskip, got %d %s", resp.StatusCode, data)
+	}
+	// Manual queue on an unprocessed recording reports queued/running.
+	env.fake.mu.Lock()
+	delete(env.fake.recordings[2].CustomProperties, "comskip")
+	env.fake.mu.Unlock()
+	resp, data = doReq(t, http.MethodPost, alice.URL+"/api/v1/recordings/2/comskip", "dev", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("queue comskip: %d %s", resp.StatusCode, data)
+	}
+	env.fake.mu.Lock()
+	if len(env.fake.comskipCalls) != 1 || env.fake.comskipCalls[0] != 2 {
+		t.Fatalf("comskip not queued upstream: %+v", env.fake.comskipCalls)
+	}
+	env.fake.mu.Unlock()
+
+	resp, data = doReq(t, http.MethodGet, alice.URL+"/api/v1/recordings/2", "dev", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("get recording: %d %s", resp.StatusCode, data)
+	}
+	dto := decodeBody[RecordingDTO](t, data)
+	if dto.Comskip == nil || dto.Comskip.Trigger != "manual" || (dto.Comskip.Phase != "queued" && dto.Comskip.Phase != "running") {
+		t.Fatalf("expected active manual comskip, got %+v", dto.Comskip)
+	}
+	if dto.Comskip.QueuedAt == nil || dto.Comskip.LastRunAt != nil {
+		t.Fatalf("unexpected active timestamps: %+v", dto.Comskip)
+	}
+
+	// Dispatcharr finishes -> BFF reconciles timestamps, markers and trigger.
+	env.fake.mu.Lock()
+	env.fake.recordings[2].CustomProperties["comskip"] = map[string]any{
+		"status": "completed", "mode": "mark", "edl": "Match.edl", "commercials": 1.0,
+	}
+	env.fake.mu.Unlock()
+	resp, data = doReq(t, http.MethodGet, alice.URL+"/api/v1/recordings/2", "dev", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("get recording after comskip: %d %s", resp.StatusCode, data)
+	}
+	dto = decodeBody[RecordingDTO](t, data)
+	if dto.Comskip == nil || dto.Comskip.Phase != "completed" || dto.Comskip.Status != "completed" || dto.Comskip.Trigger != "manual" {
+		t.Fatalf("expected completed manual comskip, got %+v", dto.Comskip)
+	}
+	if dto.Comskip.FinishedAt == nil || dto.Comskip.LastRunAt == nil || dto.Comskip.StartedAt == nil {
+		t.Fatalf("expected finish timestamps: %+v", dto.Comskip)
+	}
+	if len(dto.Comskip.Markers) != 1 || dto.Comskip.Commercials != 1 {
+		t.Fatalf("expected markers/commercials: %+v", dto.Comskip)
+	}
+
+	// Automatic comskip after recording_end: webhook pre-creates an active auto run.
+	env.fake.mu.Lock()
+	env.fake.recordings[3] = dispatcharr.Recording{
+		ID: 3, Channel: 2, StartTime: env.fake.now.Add(-2 * time.Hour), EndTime: env.fake.now.Add(-time.Hour),
+		CustomProperties: map[string]any{
+			"status": "completed", "file_path": "/data/recordings/Shows/Sports/Match.mkv", "bytes_written": 10.0,
+			"program": map[string]any{"title": "Auto Comskip Show"},
+		},
+	}
+	env.fake.mu.Unlock()
+	req, _ := http.NewRequest(http.MethodPost, alice.URL+"/internal/dispatcharr/events", strings.NewReader(`{"recording_id":3,"outcome":"success"}`))
+	req.Header.Set("X-Auth-Token", "webhook-secret")
+	wresp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wresp.Body.Close()
+	if wresp.StatusCode != http.StatusOK {
+		t.Fatalf("recording_end webhook: %d", wresp.StatusCode)
+	}
+	resp, data = doReq(t, http.MethodGet, alice.URL+"/api/v1/recordings/3", "dev", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("get auto recording: %d %s", resp.StatusCode, data)
+	}
+	dto = decodeBody[RecordingDTO](t, data)
+	if dto.Comskip == nil || dto.Comskip.Trigger != "auto" || (dto.Comskip.Phase != "queued" && dto.Comskip.Phase != "running") {
+		t.Fatalf("expected active auto comskip, got %+v", dto.Comskip)
+	}
+	env.fake.mu.Lock()
+	env.fake.recordings[3].CustomProperties["comskip"] = map[string]any{
+		"status": "completed", "mode": "mark", "edl": "Match.edl", "commercials": 1.0,
+	}
+	env.fake.mu.Unlock()
+	resp, data = doReq(t, http.MethodGet, alice.URL+"/api/v1/recordings/3", "dev", nil)
+	dto = decodeBody[RecordingDTO](t, data)
+	if resp.StatusCode != http.StatusOK || dto.Comskip == nil || dto.Comskip.Phase != "completed" || dto.Comskip.Trigger != "auto" || dto.Comskip.LastRunAt == nil {
+		t.Fatalf("expected completed auto comskip: %d %+v", resp.StatusCode, dto.Comskip)
 	}
 }

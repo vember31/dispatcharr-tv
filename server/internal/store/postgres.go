@@ -260,6 +260,89 @@ func (s *PostgresStore) DeleteRecordingOwner(ctx context.Context, recordingID in
 	return err
 }
 
+func (s *PostgresStore) GetComskipRuns(ctx context.Context, ids []int) (map[int]ComskipRun, error) {
+	out := make(map[int]ComskipRun)
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT recording_id, trigger, status, requested_by, queued_at, started_at, finished_at, detail, updated_at FROM comskip_runs WHERE recording_id = ANY($1)`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var r ComskipRun
+		var detailBytes []byte
+		if err := rows.Scan(&r.RecordingID, &r.Trigger, &r.Status, &r.RequestedBy, &r.QueuedAt, &r.StartedAt, &r.FinishedAt, &detailBytes, &r.UpdatedAt); err != nil {
+			return nil, err
+		}
+		if len(detailBytes) > 0 {
+			_ = json.Unmarshal(detailBytes, &r.Detail)
+		}
+		if r.Detail == nil {
+			r.Detail = map[string]any{}
+		}
+		out[r.RecordingID] = r
+	}
+	return out, rows.Err()
+}
+
+func (s *PostgresStore) GetComskipRun(ctx context.Context, id int) (ComskipRun, bool, error) {
+	var r ComskipRun
+	var detailBytes []byte
+	err := s.pool.QueryRow(ctx, `SELECT recording_id, trigger, status, requested_by, queued_at, started_at, finished_at, detail, updated_at FROM comskip_runs WHERE recording_id=$1`, id).
+		Scan(&r.RecordingID, &r.Trigger, &r.Status, &r.RequestedBy, &r.QueuedAt, &r.StartedAt, &r.FinishedAt, &detailBytes, &r.UpdatedAt)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ComskipRun{}, false, nil
+		}
+		return ComskipRun{}, false, err
+	}
+	if len(detailBytes) > 0 {
+		_ = json.Unmarshal(detailBytes, &r.Detail)
+	}
+	if r.Detail == nil {
+		r.Detail = map[string]any{}
+	}
+	return r, true, nil
+}
+
+func (s *PostgresStore) UpsertComskipRun(ctx context.Context, run ComskipRun) (ComskipRun, error) {
+	detail, _ := json.Marshal(cloneDetail(run.Detail))
+	if run.QueuedAt.IsZero() {
+		run.QueuedAt = time.Now().UTC()
+	}
+	if run.Trigger == "" {
+		run.Trigger = "manual"
+	}
+	if run.Status == "" {
+		run.Status = "queued"
+	}
+	err := s.pool.QueryRow(ctx, `
+		INSERT INTO comskip_runs (recording_id, trigger, status, requested_by, queued_at, started_at, finished_at, detail, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
+		ON CONFLICT (recording_id) DO UPDATE SET
+			trigger = EXCLUDED.trigger,
+			status = EXCLUDED.status,
+			requested_by = EXCLUDED.requested_by,
+			queued_at = EXCLUDED.queued_at,
+			started_at = EXCLUDED.started_at,
+			finished_at = EXCLUDED.finished_at,
+			detail = EXCLUDED.detail,
+			updated_at = now()
+		RETURNING updated_at`, run.RecordingID, run.Trigger, run.Status, run.RequestedBy, run.QueuedAt, run.StartedAt, run.FinishedAt, string(detail)).Scan(&run.UpdatedAt)
+	if err != nil {
+		return ComskipRun{}, err
+	}
+	run.Detail = cloneDetail(run.Detail)
+	return run, nil
+}
+
+func (s *PostgresStore) DeleteComskipRun(ctx context.Context, recordingID int) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM comskip_runs WHERE recording_id=$1`, recordingID)
+	return err
+}
+
 func (s *PostgresStore) SetSeriesRuleOwner(ctx context.Context, key, sub string) error {
 	_, err := s.pool.Exec(ctx, `INSERT INTO series_rule_owners (rule_key, owner_sub, created_at) VALUES ($1, $2, now())
 		ON CONFLICT (rule_key) DO UPDATE SET owner_sub=EXCLUDED.owner_sub`, key, sub)

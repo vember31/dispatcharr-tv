@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/vember31/dispatcharr-tv/server/internal/dispatcharr"
-	"github.com/vember31/dispatcharr-tv/server/internal/media"
 	"github.com/vember31/dispatcharr-tv/server/internal/store"
 )
 
@@ -40,13 +39,40 @@ func (s *Server) buildRecordingsData(ctx context.Context, r *http.Request, viewe
 	if err != nil {
 		return resp, err
 	}
-	owners, err := s.store.GetRecordingOwners(ctx, recordingIDs(recs))
+	ids := recordingIDs(recs)
+	owners, err := s.store.GetRecordingOwners(ctx, ids)
 	if err != nil {
 		return resp, err
 	}
+	runs, err := s.store.GetComskipRuns(ctx, ids)
+	if err != nil {
+		s.logger.Warn("load comskip runs", "error", err)
+		runs = map[int]store.ComskipRun{}
+	}
+	hadActiveComskip := false
+	for _, run := range runs {
+		if run.Active() {
+			hadActiveComskip = true
+			break
+		}
+	}
+	if hadActiveComskip {
+		// Poll Dispatcharr directly while a comskip run is queued/running so
+		// completion is observed without waiting for the recordings cache TTL.
+		if fresh, ferr := s.RecordingsRaw(ctx, false, true); ferr == nil {
+			recs = fresh
+		}
+	}
+	dvr := s.dvrSettings(ctx)
 	base := s.baseURL(r)
 	for _, rec := range recs {
 		dto := s.recordingDTO(base, rec, cat, profiles, owners[rec.ID], progress[rec.ID], viewer)
+		var runPtr *store.ComskipRun
+		if run, ok := runs[rec.ID]; ok {
+			r := run
+			runPtr = &r
+		}
+		dto.Comskip = s.resolveComskip(ctx, rec, runPtr, &dto, dvr, now)
 		age := now.Sub(rec.EndTime)
 		_ = age
 		status := dto.Status
@@ -89,6 +115,11 @@ func (s *Server) buildRecordingsData(ctx context.Context, r *http.Request, viewe
 		}
 	}
 	resp.SeriesRules = rulesDTO
+	if hadActiveComskip {
+		// Invalidate the cached upstream recordings snapshot so the next request
+		// sees the finalized comskip state (or the cleared pre-rerun state).
+		s.cache.Incr(ctx, "tv:ver:rec")
+	}
 	return resp, nil
 }
 
@@ -184,23 +215,6 @@ func (s *Server) recordingDTO(base string, rec dispatcharr.Recording, cat *Catal
 		}
 	}
 
-	// Comskip metadata and mark-mode EDL markers.
-	if cs := cpMapField(cp, "comskip"); cs != nil {
-		markers := media.MarkersFromRecording(s.cfg.RecordingsRoot, s.cfg.RecordingsPrefix, cp)
-		if markers == nil {
-			markers = []media.Marker{}
-		}
-		comm := 0
-		if n := cpIntPtr(cs, "commercials"); n != nil {
-			comm = *n
-		}
-		dto.Comskip = &ComskipDTO{
-			Status:      cpString(cs, "status"),
-			Mode:        cpString(cs, "mode"),
-			Commercials: comm,
-			Markers:     markers,
-		}
-	}
 	return dto
 }
 

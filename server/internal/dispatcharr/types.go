@@ -287,3 +287,15 @@ type RecordingPayload struct {
 	EndTime          time.Time      `json:"end_time"`
 	CustomProperties map[string]any `json:"custom_properties,omitempty"`
 }
+
+// DVRSettings mirrors the comskip-relevant subset of Dispatcharr's DVR settings.
+type DVRSettings struct {
+	ComskipEnabled bool   `json:"comskip_enabled"`
+	ComskipMode    string `json:"comskip_mode"`
+	ComskipHWAccel string `json:"comskip_hw_accel"`
+}
+
+type coreSetting struct {
+	Key   string          `json:"key"`
+	Value json.RawMessage `json:"value"`
+}

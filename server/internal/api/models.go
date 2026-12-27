@@ -159,6 +159,14 @@ type ComskipDTO struct {
 	Mode        string         `json:"mode,omitempty"`
 	Commercials int            `json:"commercials"`
 	Markers     []media.Marker `json:"markers"`
+	Skipped     bool           `json:"skipped,omitempty"`
+	Reason      string         `json:"reason,omitempty"`
+	Phase       string         `json:"phase,omitempty"`
+	Trigger     string         `json:"trigger,omitempty"`
+	QueuedAt    *time.Time     `json:"queued_at,omitempty"`
+	StartedAt   *time.Time     `json:"started_at,omitempty"`
+	FinishedAt  *time.Time     `json:"finished_at,omitempty"`
+	LastRunAt   *time.Time     `json:"last_run_at,omitempty"`
 }
 
 type RecordingDTO struct {

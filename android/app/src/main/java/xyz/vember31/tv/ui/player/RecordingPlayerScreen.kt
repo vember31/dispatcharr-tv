@@ -76,6 +76,7 @@ import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
 import xyz.vember31.tv.AppViewModel
 import xyz.vember31.tv.TvApplication
+import xyz.vember31.tv.data.ComskipDto
 import xyz.vember31.tv.data.MarkerDto
 import xyz.vember31.tv.data.RecordingDto
 import xyz.vember31.tv.data.clockRange
@@ -83,6 +84,9 @@ import xyz.vember31.tv.data.dayLabel
 import xyz.vember31.tv.data.durationLabel
 import xyz.vember31.tv.data.endMs
 import xyz.vember31.tv.data.episodeLabel
+import xyz.vember31.tv.data.effectivePhase
+import xyz.vember31.tv.data.isActive
+import xyz.vember31.tv.data.isNotRun
 import xyz.vember31.tv.data.positionLabel
 import xyz.vember31.tv.data.startMs
 import xyz.vember31.tv.ui.LocalDeviceUi
@@ -485,8 +489,15 @@ private fun RecordingIntroCard(rec: RecordingDto) {
                 append(" · ")
                 append((0L).durationLabel(rec.endMs() - rec.startMs()))
                 if (!rec.isInProgress) {
-                    val skip = rec.comskip?.markers?.size ?: 0
-                    if (skip > 0 && rec.comskip?.mode == "mark") append(" · $skip auto-skip breaks")
+                    val cs = rec.comskip
+                    val skip = cs?.markers?.size ?: 0
+                    when {
+                        cs?.isActive == true -> append(if (cs.phase == "queued") " · comskip queued" else " · comskip evaluating…")
+                        cs?.isNotRun == true -> append(" · commercials not analysed")
+                        cs?.effectivePhase == "error" -> append(" · comskip failed")
+                        skip > 0 && cs?.mode == "mark" -> append(" · $skip auto-skip breaks")
+                        cs?.effectivePhase == "skipped" -> append(" · no commercials found")
+                    }
                 }
             },
             style = if (ui.isCompact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
@@ -516,6 +527,8 @@ private fun RecordingControlsOverlay(
     onBack: () -> Unit,
 ) {
     val ui = LocalDeviceUi.current
+    val markers = if (recording.comskip?.mode == "mark") recording.comskip?.markers.orEmpty() else emptyList()
+    val comskipActive = recording.comskip?.isActive == true
     Box(modifier = Modifier.fillMaxSize().adaptiveSafeArea()) {
         Box(
             modifier = Modifier
@@ -577,9 +590,11 @@ private fun RecordingControlsOverlay(
             }
             if (recording.isInProgress) {
                 Tag(if (ui.isCompact) "REC" else "RECORDING NOW", color = TvColors.Live)
-            } else if (state.autoSkip && (recording.comskip?.markers?.size ?: 0) > 0) {
+            } else if (comskipActive) {
+                Tag(if (ui.isCompact) "Comskip…" else "Comskip evaluating…", color = TvColors.Primary)
+            } else if (state.autoSkip && markers.isNotEmpty()) {
                 Tag(
-                    if (ui.isCompact) "Auto-skip" else "Auto-skip on · ${recording.comskip?.markers?.size} breaks",
+                    if (ui.isCompact) "Auto-skip" else "Auto-skip on · ${markers.size} breaks",
                     color = TvColors.Success,
                 )
             }
@@ -608,11 +623,13 @@ private fun RecordingControlsOverlay(
             TimelineBar(
                 positionMs = state.positionMs,
                 durationMs = state.durationMs,
-                markers = if (recording.comskip?.mode == "mark") recording.comskip?.markers.orEmpty() else emptyList(),
+                markers = markers,
                 inProgress = recording.isInProgress,
+                activeSkip = state.activeSkip,
                 onSeekTo = onSeekTo,
                 modifier = Modifier.fillMaxWidth(),
             )
+            ComskipSeekLegend(markers = markers, autoSkip = state.autoSkip, comskip = recording.comskip)
             Spacer(Modifier.height(if (ui.isCompact) 2.dp else 6.dp))
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -701,12 +718,60 @@ private fun RecordingControlsOverlay(
 }
 
 @Composable
+private fun ComskipSeekLegend(markers: List<MarkerDto>, autoSkip: Boolean, comskip: ComskipDto?) {
+    val active = comskip?.isActive == true
+    if (markers.isEmpty() && !active) return
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 3.dp, bottom = 1.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (active) {
+            CircularProgressIndicator(
+                color = TvColors.Primary,
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(12.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                if (comskip?.phase == "queued") "Comskip queued — markers will appear here"
+                else "Evaluating commercials — markers will appear here",
+                style = MaterialTheme.typography.labelSmall,
+                color = TvColors.PrimaryBright,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(TvColors.Secondary),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                "${markers.size} commercial break${if (markers.size == 1) "" else "s"}",
+                style = MaterialTheme.typography.labelSmall,
+                color = TvColors.TextSecondary,
+                maxLines = 1,
+            )
+            Text(
+                if (autoSkip) " · auto-skip on" else " · auto-skip off",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (autoSkip) TvColors.Success else TvColors.TextMuted,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
 private fun TimelineBar(
     positionMs: Long,
     durationMs: Long,
     markers: List<MarkerDto>,
     inProgress: Boolean,
     modifier: Modifier = Modifier,
+    activeSkip: MarkerDto? = null,
     onSeekTo: ((Long) -> Unit)? = null,
 ) {
     val ui = LocalDeviceUi.current
@@ -716,7 +781,7 @@ private fun TimelineBar(
     val seekEnabled = ui.isTouch && onSeekTo != null && durationMs > 0
     Box(
         modifier = modifier
-            .height(if (ui.isTouch) 36.dp else 14.dp)
+            .height(if (ui.isTouch) 36.dp else 20.dp)
             .then(
                 if (!seekEnabled) Modifier
                 else Modifier
@@ -744,44 +809,69 @@ private fun TimelineBar(
                     },
             ),
     ) {
-        Canvas(modifier = Modifier.align(Alignment.Center).fillMaxWidth().height(14.dp)) {
+        Canvas(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .fillMaxWidth()
+                .height(if (ui.isTouch) 22.dp else 14.dp),
+        ) {
             val h = size.height
-            val barH = (if (ui.isTouch) 8.dp else 6.dp).toPx()
-            val top = (h - barH) / 2f
-            val radius = CornerRadius(barH / 2f, barH / 2f)
+            val trackH = (if (ui.isTouch) 7.dp else 5.dp).toPx()
+            val trackTop = (h - trackH) / 2f
+            val radius = CornerRadius(trackH / 2f, trackH / 2f)
             drawRoundRect(
                 color = Color.White.copy(alpha = 0.16f),
-                topLeft = Offset(0f, top),
-                size = Size(size.width, barH),
+                topLeft = Offset(0f, trackTop),
+                size = Size(size.width, trackH),
                 cornerRadius = radius,
             )
             if (durationMs > 0) {
+                drawRoundRect(
+                    color = TvColors.Primary,
+                    topLeft = Offset(0f, trackTop),
+                    size = Size(shownFraction * size.width, trackH),
+                    cornerRadius = radius,
+                )
+                // Draw commercial-break markers on top of the progress so they
+                // stay visible both before and after being watched/skipped.
+                val markerH = (if (ui.isTouch) 15.dp else 10.dp).toPx()
+                val markerTop = (h - markerH) / 2f
+                val markerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+                val minMarkerW = 2.dp.toPx()
                 markers.forEach { m ->
                     val startF = (m.startMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
                     val endF = (m.endMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
                     if (endF > startF) {
+                        val startX = startF * size.width
+                        val endX = endF * size.width
+                        val isActive = activeSkip != null && activeSkip.startMs == m.startMs && activeSkip.endMs == m.endMs
                         drawRoundRect(
-                            color = TvColors.Secondary.copy(alpha = 0.82f),
-                            topLeft = Offset(startF * size.width, top),
-                            size = Size((endF - startF) * size.width, barH),
-                            cornerRadius = radius,
+                            color = if (isActive) TvColors.Success else TvColors.Secondary,
+                            topLeft = Offset(startX, markerTop),
+                            size = Size((endX - startX).coerceAtLeast(minMarkerW), markerH),
+                            cornerRadius = markerRadius,
                         )
+                        if (isActive) {
+                            drawRoundRect(
+                                color = Color.White.copy(alpha = 0.85f),
+                                topLeft = Offset(startX, markerTop),
+                                size = Size((endX - startX).coerceAtLeast(minMarkerW), markerH),
+                                cornerRadius = markerRadius,
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5.dp.toPx()),
+                            )
+                        }
                     }
                 }
-                drawRoundRect(
-                    color = TvColors.Primary,
-                    topLeft = Offset(0f, top),
-                    size = Size(shownFraction * size.width, barH),
-                    cornerRadius = radius,
-                )
                 val cx = shownFraction * size.width
-                val r = if (ui.isTouch) 7.dp.toPx() else 4.dp.toPx()
-                drawCircle(color = Color.White, radius = r, center = Offset(cx.coerceIn(r, size.width - r), h / 2f))
+                val r = if (ui.isTouch) 8.dp.toPx() else 5.dp.toPx()
+                val center = Offset(cx.coerceIn(r, size.width - r), h / 2f)
+                drawCircle(color = Color.White, radius = r, center = center)
+                drawCircle(color = TvColors.Primary, radius = r * 0.45f, center = center)
             } else if (inProgress) {
                 drawRoundRect(
                     color = TvColors.Primary,
-                    topLeft = Offset(0f, top),
-                    size = Size(shownFraction * size.width, barH),
+                    topLeft = Offset(0f, trackTop),
+                    size = Size(shownFraction * size.width, trackH),
                     cornerRadius = radius,
                 )
             }

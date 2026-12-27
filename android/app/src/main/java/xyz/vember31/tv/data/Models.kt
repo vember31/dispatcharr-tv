@@ -148,6 +148,14 @@ data class ComskipDto(
     val mode: String = "",
     val commercials: Int = 0,
     val markers: List<MarkerDto> = emptyList(),
+    val skipped: Boolean = false,
+    val reason: String = "",
+    val phase: String = "",
+    val trigger: String = "",
+    @SerialName("queued_at") val queuedAt: String? = null,
+    @SerialName("started_at") val startedAt: String? = null,
+    @SerialName("finished_at") val finishedAt: String? = null,
+    @SerialName("last_run_at") val lastRunAt: String? = null,
 )
 
 @Serializable

@@ -31,6 +31,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -70,6 +72,13 @@ import xyz.vember31.tv.data.RecordingsResponse
 import xyz.vember31.tv.data.SeriesRuleDto
 import xyz.vember31.tv.data.StoredProfile
 import xyz.vember31.tv.data.clockLabel
+import xyz.vember31.tv.data.effectivePhase
+import xyz.vember31.tv.data.epochMs
+import xyz.vember31.tv.data.isActive
+import xyz.vember31.tv.data.isNotRun
+import xyz.vember31.tv.data.lastRunMs
+import xyz.vember31.tv.data.reasonLabel
+import xyz.vember31.tv.data.triggerLabel
 import xyz.vember31.tv.data.clockRange
 import xyz.vember31.tv.data.dayLabel
 import xyz.vember31.tv.data.dateTimeLabel
@@ -139,7 +148,10 @@ fun RecordingsScreen(
     LaunchedEffect(focusSignal) { vm.load(silent = data != null) }
     LaunchedEffect(Unit) {
         while (isActive) {
-            delay(10_000)
+            val activeComskip = vm.state.value.data?.let { d ->
+                (d.inProgress + d.completed).any { it.comskip?.isActive == true }
+            } == true
+            delay(if (activeComskip) 1_500 else 10_000)
             vm.load(silent = true)
         }
     }
@@ -785,6 +797,13 @@ fun RecordingDetailOverlay(
     val firstFocus = remember { FocusRequester() }
 
     LaunchedEffect(recordingId) { vm.load(silent = vm.state.value.data != null) }
+    LaunchedEffect(recordingId) {
+        while (isActive) {
+            val cs = vm.recordingById(recordingId)?.comskip
+            delay(if (cs?.isActive == true) 1_500 else 8_000)
+            vm.load(silent = true)
+        }
+    }
     LaunchedEffect(data, recording) {
         if (data != null && recording == null) onClose()
     }
@@ -867,6 +886,8 @@ fun RecordingDetailOverlay(
                         .verticalScroll(rememberScrollState()),
                 ) {
                     RecordingDetailMeta(recording)
+                    Spacer(Modifier.height(10.dp))
+                    ComskipStatusCard(recording)
                     Spacer(Modifier.height(12.dp))
                     if (error != null) {
                         Text(error ?: "", style = MaterialTheme.typography.bodyMedium, color = TvColors.Live)
@@ -929,6 +950,8 @@ fun RecordingDetailOverlay(
                 }
                 Spacer(Modifier.height(12.dp))
                 RecordingDetailMeta(recording)
+                Spacer(Modifier.height(10.dp))
+                ComskipStatusCard(recording)
                 Spacer(Modifier.height(12.dp))
                 if (error != null) {
                     Text(error ?: "", style = MaterialTheme.typography.bodyMedium, color = TvColors.Live)
@@ -1012,10 +1035,12 @@ private fun RecordingDetailTags(recording: RecordingDto) {
         }
         recording.comskip?.let { cs ->
             when {
+                cs.isActive -> Tag(if (cs.phase == "queued") "Comskip queued" else "Comskip evaluating", color = TvColors.Primary)
                 cs.mode == "mark" && cs.markers.isNotEmpty() -> Tag("Ad-skip · ${cs.markers.size} breaks", color = TvColors.Success)
-                cs.mode == "mark" && cs.status == "completed" -> Tag("No commercials found", color = TvColors.TextSecondary)
+                cs.isNotRun -> Unit
+                cs.effectivePhase == "skipped" || (cs.mode == "mark" && cs.status == "completed") -> Tag("No commercials found", color = TvColors.TextSecondary)
                 cs.mode == "cut" && cs.status == "completed" -> Tag("Commercials removed", color = TvColors.Success)
-                cs.status == "error" -> Tag("Comskip failed", color = TvColors.Live)
+                cs.effectivePhase == "error" -> Tag("Comskip failed", color = TvColors.Live)
                 cs.status == "recording" || cs.status.isBlank() -> Unit
                 else -> Tag("Comskip ${cs.status}", color = TvColors.TextMuted)
             }
@@ -1085,6 +1110,124 @@ private fun RecordingDetailMeta(recording: RecordingDto) {
                 overflow = TextOverflow.Ellipsis,
             )
         }
+    }
+}
+
+@Composable
+private fun ComskipStatusCard(recording: RecordingDto) {
+    if (recording.isInProgress || recording.isScheduled()) return
+    val ui = LocalDeviceUi.current
+    val cs = recording.comskip
+    val phase = cs?.effectivePhase ?: "not_run"
+    val active = cs?.isActive == true
+    val now by produceState(nowMs(), active) {
+        while (active) {
+            delay(1_000)
+            value = nowMs()
+        }
+    }
+    val accent = when {
+        active -> TvColors.Primary
+        phase == "completed" -> TvColors.Success
+        phase == "skipped" -> TvColors.TextSecondary
+        phase == "error" -> TvColors.Live
+        else -> TvColors.TextMuted
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(TvColors.Surface.copy(alpha = 0.88f))
+            .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+            .padding(horizontal = if (ui.isCompact) 14.dp else 18.dp, vertical = if (ui.isCompact) 12.dp else 14.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(if (ui.isCompact) 32.dp else 38.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(accent.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (active) {
+                    CircularProgressIndicator(color = TvColors.Primary, strokeWidth = 2.5.dp, modifier = Modifier.size(18.dp))
+                } else {
+                    Icon(Icons.Rounded.ContentCut, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                }
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    when {
+                        active && cs?.phase == "queued" -> "Comskip queued"
+                        active -> "Evaluating commercials…"
+                        phase == "completed" -> {
+                            val breaks = cs?.markers?.size ?: cs?.commercials ?: 0
+                            if (cs?.mode == "cut") "Commercials removed" else "Commercial breaks detected · $breaks"
+                        }
+                        phase == "skipped" -> "No commercials found"
+                        phase == "error" -> "Comskip failed"
+                        else -> "Commercial skipping"
+                    },
+                    style = if (ui.isCompact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                    color = TvColors.TextPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                val lastRun = cs?.lastRunMs()
+                val trigger = cs?.triggerLabel().orEmpty()
+                val detailLine = when {
+                    active && cs?.phase == "queued" -> {
+                        val queued = cs.queuedAt?.epochMs() ?: 0L
+                        "Queued${if (queued > 0) " at ${queued.clockLabel()}" else ""} · waiting for Dispatcharr"
+                    }
+                    active -> {
+                        val started = (cs?.startedAt ?: cs?.queuedAt)?.epochMs() ?: 0L
+                        val elapsed = if (started > 0) elapsedShort((now - started).coerceAtLeast(0)) else ""
+                        "Running${if (started > 0) " · started ${started.clockLabel()}" else ""}${if (elapsed.isNotEmpty()) " · $elapsed elapsed" else ""}"
+                    }
+                    phase == "completed" && cs?.mode == "mark" && (cs?.markers?.isNotEmpty() == true) ->
+                        "Markers will appear on the seek bar and auto-skip when enabled."
+                    phase == "completed" && cs?.mode == "cut" ->
+                        "Dispatcharr removed the commercial segments from the file."
+                    else -> cs?.reasonLabel()?.takeIf { it.isNotBlank() } ?: when (phase) {
+                        "skipped" -> "Nothing to skip in this recording."
+                        "error" -> "Check Dispatcharr logs for details."
+                        "not_run" -> "Run comskip to detect commercial breaks for auto-skip."
+                        else -> ""
+                    }
+                }
+                if (detailLine.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(detailLine, style = MaterialTheme.typography.bodySmall, color = TvColors.TextSecondary)
+                }
+                val meta = buildList {
+                    if (lastRun != null) add("Last run ${lastRun.dayLabel()} · ${lastRun.clockLabel()}")
+                    if (trigger.isNotBlank()) add(trigger)
+                    if (phase == "completed") add(if (cs?.mode == "cut") "Cut mode" else "Mark mode")
+                }.joinToString(" · ")
+                if (meta.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(meta, style = MaterialTheme.typography.labelSmall, color = accent)
+                }
+            }
+        }
+        if (active) {
+            Spacer(Modifier.height(10.dp))
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)),
+                color = TvColors.Primary,
+                trackColor = TvColors.SurfaceHigh,
+            )
+        }
+    }
+}
+
+private fun elapsedShort(ms: Long): String {
+    val seconds = (ms / 1000).coerceAtLeast(0)
+    return when {
+        seconds < 60 -> "${seconds}s"
+        seconds < 3600 -> "${seconds / 60}m ${seconds % 60}s"
+        else -> "${seconds / 3600}h ${(seconds % 3600) / 60}m"
     }
 }
 
@@ -1167,16 +1310,27 @@ private fun RecordingDetailActions(
                 }
             }
         }
-        if (!recording.isInProgress && recording.playable && recording.canManage && recording.status == "completed") {
-            TvButton(
-                "Run comskip again",
-                onComskip,
-                icon = Icons.Rounded.Refresh,
-                style = TvButtonStyle.Secondary,
-                enabled = !busy,
-                focusRequester = if (!recording.playable) focus() else null,
-                modifier = fullModifier,
-            )
+        if (!recording.isInProgress && recording.playable && recording.canManage) {
+            val cs = recording.comskip
+            val active = cs?.isActive == true
+            val canQueue = cs == null || cs.isNotRun || cs.effectivePhase == "error"
+            if (active || canQueue) {
+                val label = when {
+                    active && cs?.phase == "queued" -> "Comskip queued…"
+                    active -> "Evaluating commercials…"
+                    cs != null && cs.effectivePhase == "error" -> "Retry comskip"
+                    else -> "Run comskip"
+                }
+                TvButton(
+                    label,
+                    onComskip,
+                    icon = Icons.Rounded.Refresh,
+                    style = TvButtonStyle.Secondary,
+                    enabled = !busy && !active,
+                    focusRequester = if (!recording.playable) focus() else null,
+                    modifier = fullModifier,
+                )
+            }
         }
         if (recording.canManage) {
             TvButton(

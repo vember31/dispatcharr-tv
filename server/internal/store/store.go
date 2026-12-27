@@ -40,6 +40,22 @@ type WatchProgress struct {
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 
+type ComskipRun struct {
+	RecordingID int            `json:"recording_id"`
+	Trigger     string         `json:"trigger"` // manual | auto
+	Status      string         `json:"status"`  // queued | running | completed | skipped | error
+	RequestedBy string         `json:"requested_by,omitempty"`
+	QueuedAt    time.Time      `json:"queued_at"`
+	StartedAt   *time.Time     `json:"started_at,omitempty"`
+	FinishedAt  *time.Time     `json:"finished_at,omitempty"`
+	Detail      map[string]any `json:"detail,omitempty"`
+	UpdatedAt   time.Time      `json:"updated_at"`
+}
+
+func (r ComskipRun) Active() bool {
+	return r.Status == "queued" || r.Status == "running"
+}
+
 type AuditEntry struct {
 	Sub        string
 	Action     string
@@ -67,6 +83,11 @@ type Store interface {
 	SetRecordingOwner(ctx context.Context, recordingID int, sub string) error
 	GetRecordingOwners(ctx context.Context, ids []int) (map[int]string, error)
 	DeleteRecordingOwner(ctx context.Context, recordingID int) error
+
+	GetComskipRuns(ctx context.Context, ids []int) (map[int]ComskipRun, error)
+	GetComskipRun(ctx context.Context, id int) (ComskipRun, bool, error)
+	UpsertComskipRun(ctx context.Context, run ComskipRun) (ComskipRun, error)
+	DeleteComskipRun(ctx context.Context, recordingID int) error
 
 	SetSeriesRuleOwner(ctx context.Context, key, sub string) error
 	GetSeriesRuleOwners(ctx context.Context) (map[string]string, error)

@@ -16,6 +16,7 @@ type MemoryStore struct {
 	prefs        map[string]map[int]ChannelPref
 	progress     map[string]map[int]WatchProgress
 	recOwners    map[int]string
+	comskipRuns  map[int]ComskipRun
 	ruleOwners   map[string]string
 	audit        []AuditEntry
 	auditCounter int
@@ -23,11 +24,12 @@ type MemoryStore struct {
 
 func NewMemory() *MemoryStore {
 	return &MemoryStore{
-		profiles:   make(map[string]Profile),
-		prefs:      make(map[string]map[int]ChannelPref),
-		progress:   make(map[string]map[int]WatchProgress),
-		recOwners:  make(map[int]string),
-		ruleOwners: make(map[string]string),
+		profiles:    make(map[string]Profile),
+		prefs:       make(map[string]map[int]ChannelPref),
+		progress:    make(map[string]map[int]WatchProgress),
+		recOwners:   make(map[int]string),
+		comskipRuns: make(map[int]ComskipRun),
+		ruleOwners:  make(map[string]string),
 	}
 }
 
@@ -158,6 +160,63 @@ func (m *MemoryStore) DeleteRecordingOwner(_ context.Context, recordingID int) e
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.recOwners, recordingID)
+	return nil
+}
+
+func cloneDetail(in map[string]any) map[string]any {
+	if in == nil {
+		return map[string]any{}
+	}
+	out := make(map[string]any, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
+
+func (m *MemoryStore) GetComskipRuns(_ context.Context, ids []int) (map[int]ComskipRun, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make(map[int]ComskipRun, len(ids))
+	for _, id := range ids {
+		if run, ok := m.comskipRuns[id]; ok {
+			run.Detail = cloneDetail(run.Detail)
+			out[id] = run
+		}
+	}
+	return out, nil
+}
+
+func (m *MemoryStore) GetComskipRun(_ context.Context, id int) (ComskipRun, bool, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	run, ok := m.comskipRuns[id]
+	if ok {
+		run.Detail = cloneDetail(run.Detail)
+	}
+	return run, ok, nil
+}
+
+func (m *MemoryStore) UpsertComskipRun(_ context.Context, run ComskipRun) (ComskipRun, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if run.Detail == nil {
+		run.Detail = map[string]any{}
+	} else {
+		run.Detail = cloneDetail(run.Detail)
+	}
+	if run.QueuedAt.IsZero() {
+		run.QueuedAt = time.Now().UTC()
+	}
+	run.UpdatedAt = time.Now().UTC()
+	m.comskipRuns[run.RecordingID] = run
+	return run, nil
+}
+
+func (m *MemoryStore) DeleteComskipRun(_ context.Context, recordingID int) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.comskipRuns, recordingID)
 	return nil
 }
 
